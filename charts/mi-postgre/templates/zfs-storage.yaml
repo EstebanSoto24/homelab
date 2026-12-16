@@ -1,0 +1,77 @@
+{{- if and .Values.persistence.enabled .Values.persistence.zfs.enabled (not .Values.persistence.existingClaim) }}
+{{- $zfs := .Values.persistence.zfs }}
+{{- $volumeName := include "mi-postgre.zfsVolumeName" . }}
+{{- $capacityBytes := include "mi-postgre.zfsCapacityBytes" . }}
+{{- $storageClass := $zfs.storageClassName | default "openebs-zfs" }}
+{{- $node := required "persistence.zfs.node es obligatorio cuando persistence.zfs.enabled=true" $zfs.node }}
+{{- $pool := required "persistence.zfs.poolName es obligatorio cuando persistence.zfs.enabled=true" $zfs.poolName }}
+{{- $reclaim := $zfs.reclaimPolicy | default "Retain" }}
+---
+apiVersion: zfs.openebs.io/v1
+kind: ZFSVolume
+metadata:
+  name: {{ $volumeName }}
+  namespace: {{ $zfs.openebsNamespace | default "openebs" }}
+  labels:
+    kubernetes.io/nodename: {{ $node | quote }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  ownerNodeID: {{ $node | quote }}
+  poolName: {{ $pool | quote }}
+  capacity: {{ $capacityBytes | quote }}
+  fsType: zfs
+  volumeType: DATASET
+  shared: "yes"
+status:
+  state: Ready
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ $volumeName }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  capacity:
+    storage: {{ $zfs.size | quote }}
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: {{ $reclaim }}
+  storageClassName: {{ $storageClass }}
+  volumeMode: Filesystem
+  claimRef:
+    namespace: {{ .Release.Namespace }}
+    name: {{ include "mi-postgre.fullname" . }}
+  csi:
+    driver: zfs.csi.openebs.io
+    fsType: zfs
+    volumeHandle: {{ $volumeName }}
+    volumeAttributes:
+      openebs.io/poolname: {{ $pool | quote }}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: openebs.io/nodeid
+              operator: In
+              values:
+                - {{ $node | quote }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "mi-postgre.fullname" . }}
+  labels:
+    {{- include "mi-postgre.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  storageClassName: {{ $storageClass }}
+  volumeName: {{ $volumeName }}
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ $zfs.size | quote }}
+{{- end }}

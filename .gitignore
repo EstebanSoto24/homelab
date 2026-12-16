@@ -1,5 +1,5 @@
-charts/mi-postgre/templates
-charts
+# Subcharts empaquetados (helm dependency); las plantillas y values sí se versionan
+charts/*/charts/
 .env
 .env.local
 .env.development.local

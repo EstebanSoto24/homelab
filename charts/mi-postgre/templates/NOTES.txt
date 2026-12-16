@@ -1,0 +1,11 @@
+PostgreSQL desplegado en el namespace {{ .Release.Namespace }}.
+
+Service (solo dentro del cluster):
+  {{ include "mi-postgre.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.service.port }}
+
+Entrar con psql:
+  kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "mi-postgre.fullname" . }} -- psql -U {{ .Values.auth.username }} -d {{ .Values.auth.database }}
+
+No hay Ingress ni puerto expuesto fuera del clúster.
+La creación de bases de datos y roles por aplicación está documentada en
+apps/bd/postgreSQL/README.md.

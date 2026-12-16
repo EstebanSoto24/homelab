@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: "{{ include "mi-postgre.fullname" . }}-test-connection"
+  labels:
+    {{- include "mi-postgre.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  containers:
+    - name: pg-isready
+      image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+      command: ["sh", "-c"]
+      args:
+        - 'pg_isready -h {{ include "mi-postgre.fullname" . }} -p {{ .Values.service.port }} -U {{ .Values.auth.username }}'
+      securityContext:
+        runAsUser: {{ .Values.postgresUid }}
+        runAsGroup: {{ .Values.postgresGid }}
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]

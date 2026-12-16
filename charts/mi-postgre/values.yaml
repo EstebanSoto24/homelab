@@ -1,0 +1,75 @@
+# Defaults genéricos del chart.
+# La configuración del homelab vive en apps/bd/postgreSQL/values.yaml y se pasa con:
+#   helm upgrade --install postgres charts/mi-postgre -n postgre-vyr -f apps/bd/postgreSQL/values.yaml
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: postgres
+  tag: "17.12"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Credenciales del superusuario. El Secret se crea fuera del chart (nunca en git).
+auth:
+  username: postgres
+  database: postgres
+  existingSecret: ""
+  secretKeys:
+    superuserPassword: postgres-password
+
+service:
+  type: ClusterIP
+  port: 5432
+
+persistence:
+  enabled: true
+  mountPath: /var/lib/postgresql/data
+  # Si se define, se usa este PVC y el chart no crea almacenamiento.
+  existingClaim: ""
+  # Aprovisionamiento estático sobre un dataset ZFS ya existente (OpenEBS ZFS LocalPV).
+  zfs:
+    enabled: false
+    openebsNamespace: openebs
+    storageClassName: openebs-zfs
+    poolName: polonia
+    node: ""
+    volumeName: ""
+    size: 10Gi
+    # Si se deja vacío se calcula a partir de size (Gi/Mi).
+    capacityBytes: ""
+    reclaimPolicy: Retain
+
+# Scripts que se montan en /docker-entrypoint-initdb.d. Solo se ejecutan al
+# inicializar un PGDATA vacío (primera vez).
+initdb:
+  scripts: {}
+
+# Parámetros que se pasan a postgres como -c clave=valor.
+postgresql:
+  parameters: {}
+
+# UID/GID del usuario postgres en la imagen (Debian: 999; Alpine: 70).
+postgresUid: 999
+postgresGid: 999
+
+podAnnotations: {}
+podLabels: {}
+
+resources: {}
+
+probes:
+  startup:
+    periodSeconds: 5
+    failureThreshold: 30
+  readiness:
+    periodSeconds: 10
+  liveness:
+    periodSeconds: 30
+    timeoutSeconds: 5
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
