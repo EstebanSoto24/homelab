@@ -1,0 +1,51 @@
+fullnameOverride: postgres
+
+image:
+  repository: pgvector/pgvector
+  tag: "1.0.0-pg17"        # PostgreSQL 17.12 + pgvector 1.0.0 (Debian, UID/GID 999)
+  pullPolicy: IfNotPresent
+
+auth:
+  username: postgres
+  database: postgres
+  existingSecret: postgres-auth
+  secretKeys:
+    superuserPassword: postgres-password
+
+service:
+  type: ClusterIP
+  port: 5432
+
+persistence:
+  enabled: true
+  mountPath: /var/lib/postgresql/data
+  zfs:
+    enabled: true
+    openebsNamespace: openebs
+    poolName: polonia
+    volumeName: postgres          # dataset polonia/postgres
+    size: 30Gi
+    capacityBytes: "32212254720"  # 30 GiB
+    node: server-debian
+  existingClaim: ""
+
+initdb:
+  scripts: {}                     # solo se ejecutan al inicializar un PGDATA vacío
+
+postgresql:
+  parameters:
+    max_connections: "100"
+    shared_buffers: "256MB"
+    effective_cache_size: "1536MB"
+    work_mem: "16MB"
+    maintenance_work_mem: "128MB"
+
+postgresUid: 999
+postgresGid: 999
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    memory: 2Gi
