@@ -3,3 +3,4 @@ kind: Kustomization
 resources:
   - storage/openebs-zfs
   - ingress/traefik
+  - ingress/argocd

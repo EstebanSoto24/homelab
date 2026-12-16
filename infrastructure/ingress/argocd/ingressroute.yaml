@@ -1,0 +1,17 @@
+# ArgoCD expuesto vía Traefik con el certificado wildcard *.estebansoto.space
+# del entrypoint websecure. argocd-server corre en modo insecure (HTTP :8080)
+# detrás de Traefik, que termina TLS.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: argocd
+  namespace: argocd
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`argocd.estebansoto.space`)
+      services:
+        - name: argocd-server
+          port: 80
