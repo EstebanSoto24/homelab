@@ -8,7 +8,7 @@ spec:
   entryPoints: [websecure]
   routes:
     - kind: Rule
-      match: Host(`n8n.estebansoto.space`)
+      match: Host(`n8nprueba.estebansoto.space`)
       services:
         - name: n8n
           port: 5678
