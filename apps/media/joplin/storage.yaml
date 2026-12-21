@@ -1,0 +1,69 @@
+# Importa el dataset existente polonia/joplin-data en OpenEBS (aprovisionamiento estático).
+# El dataset se crea antes en el host:
+#   sudo zfs create -o mountpoint=legacy -o quota=20G -o atime=off polonia/joplin-data
+---
+apiVersion: zfs.openebs.io/v1
+kind: ZFSVolume
+metadata:
+  name: joplin-data              # = nombre del dataset dentro del pool -> polonia/joplin-data
+  namespace: openebs             # los ZFSVolume siempre viven aquí
+  labels:
+    kubernetes.io/nodename: server-debian
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+  # SIN finalizer "zfs.openebs.io/finalizer": si se borra este objeto,
+  # OpenEBS NO destruye el dataset.
+spec:
+  ownerNodeID: server-debian
+  poolName: polonia
+  capacity: "21474836480"        # 20 GiB en bytes = cuota actual del dataset
+  fsType: zfs
+  volumeType: DATASET
+  shared: "yes"
+status:
+  state: Ready                   # "ya existe, no lo crees"
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: joplin-data
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  capacity:
+    storage: 20Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain   # borrar el PVC nunca borra los datos
+  storageClassName: openebs-zfs
+  volumeMode: Filesystem
+  claimRef:                      # reservado solo para este PVC
+    namespace: joplin
+    name: joplin-data
+  csi:
+    driver: zfs.csi.openebs.io
+    fsType: zfs
+    volumeHandle: joplin-data    # = metadata.name del ZFSVolume
+    volumeAttributes:
+      openebs.io/poolname: polonia
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: openebs.io/nodeid
+              operator: In
+              values: [server-debian]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: joplin-data
+  namespace: joplin
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  storageClassName: openebs-zfs
+  volumeName: joplin-data        # se ata a nuestro PV; OpenEBS no crea uno nuevo
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi

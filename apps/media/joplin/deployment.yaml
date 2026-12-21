@@ -1,0 +1,134 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: joplin
+  namespace: joplin
+  labels:
+    app.kubernetes.io/name: joplin
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate               # RWO + almacenamiento local: nunca dos pods escribiendo /data
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: joplin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: joplin
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false   # evita que Kubernetes inyecte variables con nombre JOPLIN_*
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # El dataset ZFS se monta propiedad de root; la imagen corre como joplin (1001:1001).
+        - name: fix-permissions
+          image: busybox:1.37
+          command:
+            - sh
+            - -c
+            - chown 1001:1001 /data && chmod 700 /data
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, FOWNER]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      containers:
+        - name: joplin
+          image: docker.io/joplin/server:3.7.6
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 22300
+          env:
+            # --- URL pública y red ---
+            - name: APP_BASE_URL
+              value: https://joplin.estebansoto.space
+            - name: APP_PORT
+              value: "22300"
+            - name: TZ
+              value: Europe/Madrid
+            # --- Base de datos operacional (PostgreSQL central) ---
+            - name: DB_CLIENT
+              value: pg
+            - name: POSTGRES_HOST
+              value: postgres.postgre-vyr.svc.cluster.local
+            - name: POSTGRES_PORT
+              value: "5432"
+            - name: POSTGRES_DATABASE
+              value: joplin
+            - name: POSTGRES_USER
+              value: joplin
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: joplin-secrets
+                  key: db-password
+            # --- Contenido en el dataset ZFS montado en /data ---
+            - name: STORAGE_DRIVER
+              value: "Type=Filesystem; Path=/data"
+            # --- Seguridad y cuenta admin inicial ---
+            - name: COOKIES_SECURE
+              value: "true"
+            - name: SIGNUP_ENABLED
+              value: "false"
+            - name: DEFAULT_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: joplin-secrets
+                  key: admin-password
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          # Joplin valida que el Host de la petición coincida con APP_BASE_URL;
+          # si no, /api/ping devuelve 404 "Invalid origin".
+          startupProbe:                # margen de hasta 10 min para migraciones de BD
+            httpGet:
+              path: /api/ping
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: joplin.estebansoto.space
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/ping
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: joplin.estebansoto.space
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/ping
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: joplin.estebansoto.space
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            runAsUser: 1001
+            runAsGroup: 1001
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: joplin-data

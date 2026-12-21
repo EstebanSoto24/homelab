@@ -1,0 +1,17 @@
+# Sin bloque tls: el wildcard *.estebansoto.space ya lo pone el entrypoint websecure.
+# Sin BasicAuth: rompería el login web y los clientes de sincronización de Joplin.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: joplin
+  namespace: joplin
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`joplin.estebansoto.space`)
+      middlewares:
+        - name: joplin-security-headers
+      services:
+        - name: joplin
+          port: 22300

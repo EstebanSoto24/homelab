@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: joplin
+  namespace: joplin
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: joplin
+  ports:
+    - name: http
+      port: 22300
+      targetPort: http

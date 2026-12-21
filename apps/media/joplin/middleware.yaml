@@ -1,0 +1,16 @@
+# Cabeceras de seguridad para la UI de Joplin.
+# Sin CSP estricta: la SPA de Joplin necesita scripts/estilos inline.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: joplin-security-headers
+  namespace: joplin
+spec:
+  headers:
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+    stsPreload: true
+    forceSTSHeader: true
+    contentTypeNosniff: true
+    customFrameOptionsValue: SAMEORIGIN
+    referrerPolicy: strict-origin-when-cross-origin
