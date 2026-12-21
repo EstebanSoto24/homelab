@@ -1,0 +1,14 @@
+# Vaultwarden ya envía CSP, X-Frame-Options, nosniff y Referrer-Policy.
+# Aquí se fuerza HSTS también en el borde Traefik sin sobrescribir el resto.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: vaultwarden-security-headers
+  namespace: vaultwarden
+spec:
+  headers:
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+    stsPreload: true
+    forceSTSHeader: true
+    contentTypeNosniff: true

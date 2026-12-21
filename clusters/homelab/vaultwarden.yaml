@@ -1,0 +1,16 @@
+# Application de ArgoCD para Vaultwarden.
+# Los manifiestos viven en apps/security/vaultwarden y la sincronización es manual.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: vaultwarden
+  namespace: argocd
+spec:
+  project: homelab-gitops-esteban
+  destination:
+    namespace: vaultwarden
+    server: https://kubernetes.default.svc
+  source:
+    repoURL: https://github.com/EstebanSoto24/homelab.git
+    targetRevision: main
+    path: apps/security/vaultwarden

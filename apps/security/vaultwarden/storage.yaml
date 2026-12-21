@@ -1,0 +1,72 @@
+# Importa el dataset existente polonia/vaultwarden-data en OpenEBS (aprovisionamiento estático).
+# Se crea antes en el host:
+#   sudo zfs create -o mountpoint=legacy -o quota=10G -o atime=off polonia/vaultwarden-data
+#
+# Contiene los ficheros de datos de Vaultwarden: claves RSA, adjuntos, Sends,
+# caché de iconos, configuración (config.json) y ficheros temporales.
+# La base de datos principal vive en el PostgreSQL central (base `vaultwarden`).
+---
+apiVersion: zfs.openebs.io/v1
+kind: ZFSVolume
+metadata:
+  name: vaultwarden-data           # -> polonia/vaultwarden-data
+  namespace: openebs
+  labels:
+    kubernetes.io/nodename: server-debian
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+  # SIN finalizer: borrar el ZFSVolume no destruye el dataset.
+spec:
+  ownerNodeID: server-debian
+  poolName: polonia
+  capacity: "10737418240"          # 10 GiB en bytes
+  fsType: zfs
+  volumeType: DATASET
+  shared: "yes"
+status:
+  state: Ready
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: vaultwarden-data
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  capacity:
+    storage: 10Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: openebs-zfs
+  volumeMode: Filesystem
+  claimRef:
+    namespace: vaultwarden
+    name: vaultwarden-data
+  csi:
+    driver: zfs.csi.openebs.io
+    fsType: zfs
+    volumeHandle: vaultwarden-data
+    volumeAttributes:
+      openebs.io/poolname: polonia
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: openebs.io/nodeid
+              operator: In
+              values: [server-debian]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vaultwarden-data
+  namespace: vaultwarden
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  storageClassName: openebs-zfs
+  volumeName: vaultwarden-data
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
