@@ -12,6 +12,14 @@ Servidor de sincronización Joplin self-hosted sobre k3s:
 - **Cuenta admin inicial:** `admin@localhost`; contraseña inicial generada y guardada como `DEFAULT_ADMIN_PASSWORD` en el Secret `joplin-secrets` (clave `admin-password`)
 - **Registro de nuevos usuarios:** desactivado (`SIGNUP_ENABLED=false`)
 
+> **Nota (COOKIES_SECURE):** el Deployment usa `COOKIES_SECURE=false` por un bug
+> de Joplin Server 3.7.6: Koa no confía en `X-Forwarded-Proto` detrás de un proxy
+> TLS y, con `COOKIES_SECURE=true`, el login web falla con
+> `Cannot send secure cookie over unencrypted connection`
+> (https://github.com/laurent22/joplin/issues/12284). El acceso público sigue
+> siendo HTTPS obligatorio vía Cloudflare/Traefik; volver a `true` cuando
+> Joplin permita configurar que confíe en el proxy inverso.
+
 La base de datos guarda metadatos, usuarios, índices y estado de sincronización; el
 contenido de los ítems se guarda en el sistema de ficheros del PVC. El
 almacenamiento de Joplin está separado del dataset `polonia/postgres` (30 GiB).

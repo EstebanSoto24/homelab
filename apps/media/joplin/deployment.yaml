@@ -74,8 +74,15 @@ spec:
             - name: STORAGE_DRIVER
               value: "Type=Filesystem; Path=/data"
             # --- Seguridad y cuenta admin inicial ---
+            # Koa (Joplin Server 3.7.6) no confía en X-Forwarded-Proto detrás de
+            # un proxy TLS, así que con COOKIES_SECURE=true falla el login con
+            # "Cannot send secure cookie over unencrypted connection"
+            # (bug upstream: https://github.com/laurent22/joplin/issues/12284).
+            # El TLS lo fuerzan Cloudflare y Traefik (web -> websecure), por lo
+            # que el navegador sigue usando HTTPS. Revertir a "true" cuando
+            # Joplin soporte confiar en el proxy (TRUST_PROXY / app.proxy).
             - name: COOKIES_SECURE
-              value: "true"
+              value: "false"
             - name: SIGNUP_ENABLED
               value: "false"
             - name: DEFAULT_ADMIN_PASSWORD

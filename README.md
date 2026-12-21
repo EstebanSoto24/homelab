@@ -11,6 +11,7 @@ infrastructure/     # cluster-wide components applied before apps
 apps/               # self-hosted services, grouped by area
   automation/       # n8n and other workflow tools
   bd/               # databases
+  presupuestos/     # stt-api (audio->texto con hablantes) y presupuesto-api (catalogo + Excel)
   media/            # media services
   monitoring/       # metrics, logs and alerting
 charts/             # Helm charts maintained in this repo
