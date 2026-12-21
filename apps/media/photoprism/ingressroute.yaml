@@ -1,0 +1,17 @@
+# Sin bloque tls: el wildcard *.estebansoto.space ya lo pone el entrypoint websecure.
+# Sin BasicAuth: rompería el login web, la API y WebDAV de PhotoPrism.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: photoprism
+  namespace: photoprism
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`photoprism.estebansoto.space`)
+      middlewares:
+        - name: photoprism-security-headers
+      services:
+        - name: photoprism
+          port: 2342

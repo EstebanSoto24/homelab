@@ -1,0 +1,138 @@
+# Importa los datasets existentes de ZFS en OpenEBS (aprovisionamiento estático).
+# Se crean antes en el host:
+#   sudo zfs create -o mountpoint=legacy -o quota=200G -o atime=off polonia/photoprism-originals
+#   sudo zfs create -o mountpoint=legacy -o quota=100G -o atime=off polonia/photoprism-storage
+#
+# - photoprism-originals (200 GiB): biblioteca original de fotos y vídeos.
+# - photoprism-storage (100 GiB): miniaturas, caché, sidecars, logs y backups de PhotoPrism.
+#
+# La cuota real la marca el dataset ZFS; se puede ampliar en caliente con `zfs set quota=...`.
+---
+apiVersion: zfs.openebs.io/v1
+kind: ZFSVolume
+metadata:
+  name: photoprism-originals       # -> polonia/photoprism-originals
+  namespace: openebs
+  labels:
+    kubernetes.io/nodename: server-debian
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+  # SIN finalizer: borrar el ZFSVolume no destruye el dataset.
+spec:
+  ownerNodeID: server-debian
+  poolName: polonia
+  capacity: "214748364800"         # 200 GiB en bytes
+  fsType: zfs
+  volumeType: DATASET
+  shared: "yes"
+status:
+  state: Ready
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: photoprism-originals
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  capacity:
+    storage: 200Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: openebs-zfs
+  volumeMode: Filesystem
+  claimRef:
+    namespace: photoprism
+    name: photoprism-originals
+  csi:
+    driver: zfs.csi.openebs.io
+    fsType: zfs
+    volumeHandle: photoprism-originals
+    volumeAttributes:
+      openebs.io/poolname: polonia
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: openebs.io/nodeid
+              operator: In
+              values: [server-debian]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: photoprism-originals
+  namespace: photoprism
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  storageClassName: openebs-zfs
+  volumeName: photoprism-originals
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 200Gi
+---
+apiVersion: zfs.openebs.io/v1
+kind: ZFSVolume
+metadata:
+  name: photoprism-storage         # -> polonia/photoprism-storage
+  namespace: openebs
+  labels:
+    kubernetes.io/nodename: server-debian
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  ownerNodeID: server-debian
+  poolName: polonia
+  capacity: "107374182400"         # 100 GiB en bytes
+  fsType: zfs
+  volumeType: DATASET
+  shared: "yes"
+status:
+  state: Ready
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: photoprism-storage
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: openebs-zfs
+  volumeMode: Filesystem
+  claimRef:
+    namespace: photoprism
+    name: photoprism-storage
+  csi:
+    driver: zfs.csi.openebs.io
+    fsType: zfs
+    volumeHandle: photoprism-storage
+    volumeAttributes:
+      openebs.io/poolname: polonia
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: openebs.io/nodeid
+              operator: In
+              values: [server-debian]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: photoprism-storage
+  namespace: photoprism
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  storageClassName: openebs-zfs
+  volumeName: photoprism-storage
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 100Gi

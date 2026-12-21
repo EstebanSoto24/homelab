@@ -1,0 +1,153 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: photoprism
+  namespace: photoprism
+  labels:
+    app.kubernetes.io/name: photoprism
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate               # RWO + almacenamiento local: nunca dos pods escribiendo los datasets
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: photoprism
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: photoprism
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false   # evita variables PHOTOPRISM_* inyectadas por el Service
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+        fsGroup: 1000
+        # Comprueba solo el directorio raíz; no hace chown recursivo de la biblioteca de 200 GiB.
+        fsGroupChangePolicy: OnRootMismatch
+      initContainers:
+        # Los datasets ZFS se montan propiedad de root; la imagen corre como UID/GID 1000.
+        - name: fix-permissions
+          image: busybox:1.37
+          command:
+            - sh
+            - -c
+            - chown 1000:1000 /photoprism/originals /photoprism/storage && chmod 750 /photoprism/originals /photoprism/storage
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, FOWNER]
+          volumeMounts:
+            - name: originals
+              mountPath: /photoprism/originals
+            - name: storage
+              mountPath: /photoprism/storage
+      containers:
+        - name: photoprism
+          image: docker.io/photoprism/photoprism:261029
+          imagePullPolicy: IfNotPresent
+          # Ejecuta el binario directamente como no-root (sin el init script de la imagen),
+          # igual que el chart oficial; cumple Pod Security Standard "restricted".
+          command:
+            - /opt/photoprism/bin/photoprism
+          args:
+            - start
+          ports:
+            - name: http
+              containerPort: 2342
+          env:
+            # --- URL pública y proxy ---
+            - name: PHOTOPRISM_SITE_URL
+              value: https://photoprism.estebansoto.space/
+            - name: PHOTOPRISM_DISABLE_TLS   # Traefik termina TLS
+              value: "true"
+            - name: PHOTOPRISM_TRUSTED_PROXY
+              value: "10.42.0.0/16,172.16.0.0/12,127.0.0.0/8,::1"
+            - name: PHOTOPRISM_DEFAULT_LOCALE
+              value: es
+            - name: PHOTOPRISM_DEFAULT_TIMEZONE
+              value: Europe/Madrid
+            # --- Autenticación ---
+            - name: PHOTOPRISM_AUTH_MODE
+              value: password
+            - name: PHOTOPRISM_ADMIN_USER
+              value: admin
+            - name: PHOTOPRISM_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: photoprism-secrets
+                  key: admin-password
+            # --- PostgreSQL central (soporte experimental en PhotoPrism 261029) ---
+            - name: PHOTOPRISM_DATABASE_DRIVER
+              value: postgres
+            - name: PHOTOPRISM_DATABASE_SERVER
+              value: postgres.postgre-vyr.svc.cluster.local:5432
+            - name: PHOTOPRISM_DATABASE_NAME
+              value: photoprism
+            - name: PHOTOPRISM_DATABASE_USER
+              value: photoprism
+            - name: PHOTOPRISM_DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: photoprism-secrets
+                  key: db-password
+            - name: PHOTOPRISM_DATABASE_CONNS
+              value: "10"
+            - name: PHOTOPRISM_DATABASE_CONNS_IDLE
+              value: "5"
+            # --- Almacenamiento persistente ---
+            - name: PHOTOPRISM_ORIGINALS_PATH
+              value: /photoprism/originals
+            - name: PHOTOPRISM_STORAGE_PATH
+              value: /photoprism/storage
+            # --- Rendimiento / memoria ---
+            - name: PHOTOPRISM_WORKERS
+              value: "2"
+            - name: PHOTOPRISM_HTTP_COMPRESSION
+              value: zstd,gzip
+          volumeMounts:
+            - name: originals
+              mountPath: /photoprism/originals
+            - name: storage
+              mountPath: /photoprism/storage
+          startupProbe:                # hasta 10 min para migraciones iniciales del esquema
+            httpGet:
+              path: /api/v1/status
+              port: http
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/v1/status
+              port: http
+              scheme: HTTP
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          # Sin livenessProbe: indexar fotos grandes puede retrasar la respuesta y
+          # provocar reinicios innecesarios (el chart oficial tampoco la activa).
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: 4000m
+              memory: 6Gi
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: originals
+          persistentVolumeClaim:
+            claimName: photoprism-originals
+        - name: storage
+          persistentVolumeClaim:
+            claimName: photoprism-storage

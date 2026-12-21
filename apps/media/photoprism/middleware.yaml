@@ -1,0 +1,16 @@
+# Cabeceras de seguridad en Traefik. PhotoPrism ya envía X-Frame-Options,
+# nosniff y Referrer-Policy; aquí se fuerza HSTS también en el borde.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: photoprism-security-headers
+  namespace: photoprism
+spec:
+  headers:
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+    stsPreload: true
+    forceSTSHeader: true
+    contentTypeNosniff: true
+    customFrameOptionsValue: DENY
+    referrerPolicy: same-origin
