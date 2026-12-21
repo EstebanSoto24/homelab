@@ -3,3 +3,4 @@ kind: Kustomization
 resources:
   - argocd-cmd-params-cm.yaml
   - ingressroute.yaml
+  - appproject-homelab-gitops-esteban.yaml

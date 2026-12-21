@@ -1,0 +1,25 @@
+# Application de ArgoCD para OpenEBS ZFS LocalPV.
+# Mantiene la release openebs-zfs que ya existía y gestiona el StorageClass
+# desde infrastructure/storage/openebs-zfs.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: openebs-zfs
+  namespace: argocd
+spec:
+  project: homelab-gitops-esteban
+  destination:
+    namespace: openebs
+    server: https://kubernetes.default.svc
+  sources:
+    - repoURL: https://openebs.github.io/zfs-localpv
+      chart: zfs-localpv
+      targetRevision: 2.11.2
+      helm:
+        releaseName: openebs-zfs
+    - repoURL: https://github.com/EstebanSoto24/homelab.git
+      targetRevision: main
+      path: infrastructure/storage/openebs-zfs
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=false

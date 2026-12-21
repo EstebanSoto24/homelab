@@ -11,5 +11,8 @@ spec:
       port: {{ .Values.service.port }}
       targetPort: postgres
       protocol: TCP
+      {{- if .Values.service.nodePort }}
+      nodePort: {{ .Values.service.nodePort }}
+      {{- end }}
   selector:
     {{- include "mi-postgre.selectorLabels" . | nindent 4 }}

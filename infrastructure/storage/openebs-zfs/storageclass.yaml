@@ -4,6 +4,7 @@ metadata:
   name: openebs-zfs
   annotations:
     storageclass.kubernetes.io/is-default-class: "true"
+    argocd.argoproj.io/sync-options: Prune=false
 provisioner: zfs.csi.openebs.io
 parameters:
   poolname: "polonia/k3s"
