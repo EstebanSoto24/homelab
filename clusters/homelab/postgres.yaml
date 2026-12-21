@@ -1,0 +1,27 @@
+# Application de ArgoCD para PostgreSQL.
+# El chart Helm vive en charts/mi-postgre y los values del homelab en
+# apps/bd/postgreSQL/values.yaml (se referencian con multi-source y $values).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: postgres
+  namespace: argocd
+spec:
+  project: homelab-gitops-esteban
+  destination:
+    namespace: postgre-vyr
+    server: https://kubernetes.default.svc
+  sources:
+    - repoURL: https://github.com/EstebanSoto24/homelab.git
+      targetRevision: main
+      path: charts/mi-postgre
+      helm:
+        releaseName: postgres
+        valueFiles:
+          - $values/apps/bd/postgreSQL/values.yaml
+    - repoURL: https://github.com/EstebanSoto24/homelab.git
+      targetRevision: main
+      ref: values
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=false
