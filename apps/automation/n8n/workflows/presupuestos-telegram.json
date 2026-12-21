@@ -189,7 +189,7 @@
               "rightValue": true,
               "operator": {
                 "type": "boolean",
-                "operation": "equal"
+                "operation": "equals"
               }
             }
           ],
@@ -222,7 +222,7 @@
               "rightValue": true,
               "operator": {
                 "type": "boolean",
-                "operation": "equal"
+                "operation": "equals"
               }
             }
           ],
@@ -629,7 +629,7 @@
               "rightValue": true,
               "operator": {
                 "type": "boolean",
-                "operation": "equal"
+                "operation": "equals"
               }
             }
           ],
@@ -662,7 +662,7 @@
               "rightValue": true,
               "operator": {
                 "type": "boolean",
-                "operation": "equal"
+                "operation": "equals"
               }
             }
           ],
@@ -705,14 +705,37 @@
         "assignments": {
           "assignments": [
             {
-              "id": "63b92950-1915-5efa-8aa1-08bcc4bd455c",
+              "id": "ee2cef37-f935-5b56-8364-3f0665ecce15",
+              "name": "chat_id",
+              "value": "={{ $json.chat_id }}",
+              "type": "string"
+            },
+            {
+              "id": "cdf19574-3032-55ba-882f-d2a4969ad3e3",
+              "name": "job_id",
+              "value": "={{ $json.job_id }}",
+              "type": "string"
+            },
+            {
+              "id": "ed3c7035-ced9-5b1c-9f07-df45ba2e5d56",
+              "name": "cfg_stt_url",
+              "value": "={{ $json.cfg_stt_url }}",
+              "type": "string"
+            },
+            {
+              "id": "d2837e0f-373a-5167-8f92-b932bcf645de",
+              "name": "cfg_max_intentos",
+              "value": "={{ $json.cfg_max_intentos }}",
+              "type": "number"
+            },
+            {
+              "id": "b011e570-c3c1-537a-9192-2ba72bc5f788",
               "name": "intento",
               "value": "={{ Number($json.intento || 0) + 1 }}",
               "type": "number"
             }
           ]
         },
-        "includeOtherFields": true,
         "options": {}
       },
       "id": "9c4e1596-4a4a-5761-9dea-dba646eee452",
@@ -797,7 +820,7 @@
               "rightValue": true,
               "operator": {
                 "type": "boolean",
-                "operation": "equal"
+                "operation": "equals"
               }
             }
           ],
