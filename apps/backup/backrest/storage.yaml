@@ -1,0 +1,76 @@
+# Importa el dataset existente polonia/backrest-data en OpenEBS (aprovisionamiento estático).
+# Se crea antes en el host:
+#   sudo zfs create -o mountpoint=legacy -o quota=100G -o atime=off polonia/backrest-data
+#
+# Contiene el estado persistente de Backrest:
+#   /data/config/config.json   configuración (usuarios, repositorios, planes)
+#   /data/backrest/            datos internos: jwt-secret, oplog.sqlite, etc.
+#   /data/cache/               caché de restic
+#   /data/repos/               repositorios restic locales (p. ej. /data/repos/local)
+#   /data/staging/             dumps/exportaciones previas a un backup
+#   /data/restore/             restauraciones manuales
+---
+apiVersion: zfs.openebs.io/v1
+kind: ZFSVolume
+metadata:
+  name: backrest-data
+  namespace: openebs
+  labels:
+    kubernetes.io/nodename: server-debian
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+  # SIN finalizer: borrar el ZFSVolume no destruye el dataset.
+spec:
+  ownerNodeID: server-debian
+  poolName: polonia
+  capacity: "107374182400"        # 100 GiB en bytes (cuota ZFS; no reserva espacio)
+  fsType: zfs
+  volumeType: DATASET
+  shared: "yes"
+status:
+  state: Ready
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: backrest-data
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: openebs-zfs
+  volumeMode: Filesystem
+  claimRef:
+    namespace: backrest
+    name: backrest-data
+  csi:
+    driver: zfs.csi.openebs.io
+    fsType: zfs
+    volumeHandle: backrest-data
+    volumeAttributes:
+      openebs.io/poolname: polonia
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: openebs.io/nodeid
+              operator: In
+              values: [server-debian]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backrest-data
+  namespace: backrest
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  storageClassName: openebs-zfs
+  volumeName: backrest-data
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 100Gi

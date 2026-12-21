@@ -1,0 +1,235 @@
+# Acceso de solo lectura de Backrest a los datasets de las aplicaciones.
+#
+# No se copian ni se mueven datos: se crean PV/PVC estáticos adicionales en el
+# namespace backrest que apuntan al mismo ZFSVolume que usan las apps. La
+# StorageClass openebs-zfs tiene shared: "yes", así que el driver permite
+# montar el mismo dataset en varios pods del nodo; en el Deployment se monta
+# con readOnly: true.
+#
+# El dataset polonia/postgres NO se monta: PostgreSQL debe respaldarse con
+# pg_dump (dump lógico), nunca copiando su datadir en caliente.
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: backrest-src-joplin-data
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  capacity:
+    storage: 20Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: openebs-zfs
+  volumeMode: Filesystem
+  claimRef:
+    namespace: backrest
+    name: backrest-src-joplin-data
+  csi:
+    driver: zfs.csi.openebs.io
+    fsType: zfs
+    volumeHandle: joplin-data
+    volumeAttributes:
+      openebs.io/poolname: polonia
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: openebs.io/nodeid
+              operator: In
+              values: [server-debian]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backrest-src-joplin-data
+  namespace: backrest
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  storageClassName: openebs-zfs
+  volumeName: backrest-src-joplin-data
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: backrest-src-n8n-data
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  capacity:
+    storage: 50Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: openebs-zfs
+  volumeMode: Filesystem
+  claimRef:
+    namespace: backrest
+    name: backrest-src-n8n-data
+  csi:
+    driver: zfs.csi.openebs.io
+    fsType: zfs
+    volumeHandle: n8n
+    volumeAttributes:
+      openebs.io/poolname: polonia
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: openebs.io/nodeid
+              operator: In
+              values: [server-debian]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backrest-src-n8n-data
+  namespace: backrest
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  storageClassName: openebs-zfs
+  volumeName: backrest-src-n8n-data
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: backrest-src-photoprism-originals
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  capacity:
+    storage: 200Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: openebs-zfs
+  volumeMode: Filesystem
+  claimRef:
+    namespace: backrest
+    name: backrest-src-photoprism-originals
+  csi:
+    driver: zfs.csi.openebs.io
+    fsType: zfs
+    volumeHandle: photoprism-originals
+    volumeAttributes:
+      openebs.io/poolname: polonia
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: openebs.io/nodeid
+              operator: In
+              values: [server-debian]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backrest-src-photoprism-originals
+  namespace: backrest
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  storageClassName: openebs-zfs
+  volumeName: backrest-src-photoprism-originals
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 200Gi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: backrest-src-photoprism-storage
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: openebs-zfs
+  volumeMode: Filesystem
+  claimRef:
+    namespace: backrest
+    name: backrest-src-photoprism-storage
+  csi:
+    driver: zfs.csi.openebs.io
+    fsType: zfs
+    volumeHandle: photoprism-storage
+    volumeAttributes:
+      openebs.io/poolname: polonia
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: openebs.io/nodeid
+              operator: In
+              values: [server-debian]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backrest-src-photoprism-storage
+  namespace: backrest
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  storageClassName: openebs-zfs
+  volumeName: backrest-src-photoprism-storage
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: backrest-src-vaultwarden-data
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  capacity:
+    storage: 10Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: openebs-zfs
+  volumeMode: Filesystem
+  claimRef:
+    namespace: backrest
+    name: backrest-src-vaultwarden-data
+  csi:
+    driver: zfs.csi.openebs.io
+    fsType: zfs
+    volumeHandle: vaultwarden-data
+    volumeAttributes:
+      openebs.io/poolname: polonia
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: openebs.io/nodeid
+              operator: In
+              values: [server-debian]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backrest-src-vaultwarden-data
+  namespace: backrest
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  storageClassName: openebs-zfs
+  volumeName: backrest-src-vaultwarden-data
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi

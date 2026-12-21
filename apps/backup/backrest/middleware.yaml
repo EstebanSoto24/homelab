@@ -1,0 +1,17 @@
+# Cabeceras de seguridad de Traefik para Backrest. Sin CSP estricta: la SPA de
+# Backrest necesita scripts/estilos inline. La autenticación es la propia de
+# Backrest (login bcrypt + JWT), por lo que no se añade BasicAuth en Traefik.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: backrest-security-headers
+  namespace: backrest
+spec:
+  headers:
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+    stsPreload: true
+    forceSTSHeader: true
+    contentTypeNosniff: true
+    customFrameOptionsValue: SAMEORIGIN
+    referrerPolicy: strict-origin-when-cross-origin

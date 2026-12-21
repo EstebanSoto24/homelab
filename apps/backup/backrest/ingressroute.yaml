@@ -1,0 +1,18 @@
+# Sin bloque tls: el wildcard *.estebansoto.space ya lo pone el entrypoint websecure.
+# Sin BasicAuth: Backrest tiene su propio login y usa JWT en la cabecera
+# Authorization; un BasicAuth delante chocaría con el Bearer del frontend.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: backrest
+  namespace: backrest
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: Host(`backup.estebansoto.space`)
+      middlewares:
+        - name: backrest-security-headers
+      services:
+        - name: backrest
+          port: 9898

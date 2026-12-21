@@ -1,0 +1,166 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backrest
+  namespace: backrest
+  labels:
+    app.kubernetes.io/name: backrest
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate               # PVC RWO + SQLite interno: nunca dos pods escribiendo a la vez
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: backrest
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: backrest
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false   # evita que el Service inyecte BACKREST_PORT=tcp://...
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Prepara los directorios del dataset y, solo la primera vez, copia la
+        # configuración inicial (usuario admin con hash bcrypt) desde el Secret
+        # backrest-bootstrap. Si ya existe config.json en el PVC, no la toca.
+        - name: init-data
+          image: busybox:1.37
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              mkdir -p /data/backrest /data/config /data/cache /data/home /data/repos /data/staging /data/restore
+              chmod 700 /data /data/backrest /data/config /data/cache /data/repos /data/staging /data/restore
+              if [ ! -s /data/config/config.json ]; then
+                cp /bootstrap/config.json /data/config/config.json
+                chmod 600 /data/config/config.json
+              fi
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, FOWNER, DAC_OVERRIDE]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: bootstrap
+              mountPath: /bootstrap
+              readOnly: true
+      containers:
+        - name: backrest
+          image: ghcr.io/garethgeorge/backrest:v1.15.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 9898
+          env:
+            - name: BACKREST_PORT
+              value: "0.0.0.0:9898"
+            - name: BACKREST_DATA
+              value: /data/backrest
+            - name: BACKREST_CONFIG
+              value: /data/config/config.json
+            - name: XDG_CACHE_HOME
+              value: /data/cache
+            - name: HOME
+              value: /data/home
+            - name: TMPDIR
+              value: /tmp
+            - name: TZ
+              value: Europe/Madrid
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            # Datasets de las apps montados en solo lectura para los planes de backup.
+            - name: sources-joplin-data
+              mountPath: /sources/joplin-data
+              readOnly: true
+            - name: sources-n8n-data
+              mountPath: /sources/n8n-data
+              readOnly: true
+            - name: sources-photoprism-originals
+              mountPath: /sources/photoprism-originals
+              readOnly: true
+            - name: sources-photoprism-storage
+              mountPath: /sources/photoprism-storage
+              readOnly: true
+            - name: sources-vaultwarden-data
+              mountPath: /sources/vaultwarden-data
+              readOnly: true
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            # Backrest necesita leer datasets de otras apps con permisos 0700
+            # (p. ej. Joplin es 1001:1001). Corre como root pero sin privilegios
+            # salvo DAC_READ_SEARCH (solo lectura/recorrido de directorios) y con
+            # el sistema de ficheros del contenedor en solo lectura.
+            runAsUser: 0
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [DAC_READ_SEARCH]
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: backrest-data
+        - name: bootstrap
+          secret:
+            secretName: backrest-bootstrap
+            defaultMode: 0400
+        - name: tmp
+          emptyDir: {}
+        # Nota: el readOnly del volumen CSI se deja en false (igual que en los
+        # PV/PVC de origen) porque ZFS no permite un segundo montaje en solo
+        # lectura de un dataset ya montado; el contenedor lo monta con
+        # volumeMount.readOnly: true, así que Backrest no puede escribir en ellos.
+        - name: sources-joplin-data
+          persistentVolumeClaim:
+            claimName: backrest-src-joplin-data
+        - name: sources-n8n-data
+          persistentVolumeClaim:
+            claimName: backrest-src-n8n-data
+        - name: sources-photoprism-originals
+          persistentVolumeClaim:
+            claimName: backrest-src-photoprism-originals
+        - name: sources-photoprism-storage
+          persistentVolumeClaim:
+            claimName: backrest-src-photoprism-storage
+        - name: sources-vaultwarden-data
+          persistentVolumeClaim:
+            claimName: backrest-src-vaultwarden-data
