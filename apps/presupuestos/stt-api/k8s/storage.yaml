@@ -1,0 +1,72 @@
+# Almacenamiento de stt-api: modelos descargados (Whisper, alineación, pyannote,
+# Silero) + audios temporales + resultados de trabajos.
+#
+# El dataset ZFS se crea ANTES en el host (ver README.md):
+#   sudo zfs create -o mountpoint=legacy -o quota=20G -o atime=off polonia/stt-data
+#
+# 20 GiB es cuota máxima (ZFS solo consume lo usado): modelos ~4-8 GiB + audios
+# temporales/retención. Se puede ampliar después con `sudo zfs set quota=...`.
+---
+apiVersion: zfs.openebs.io/v1
+kind: ZFSVolume
+metadata:
+  name: stt-data                  # = dataset polonia/stt-data
+  namespace: openebs              # los ZFSVolume siempre viven en openebs
+  labels:
+    kubernetes.io/nodename: server-debian
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  ownerNodeID: server-debian
+  poolName: polonia
+  capacity: "21474836480"         # 20 GiB en bytes = cuota del dataset
+  fsType: zfs
+  volumeType: DATASET
+  shared: "yes"
+status:
+  state: Ready                    # el dataset ya existe; OpenEBS solo lo importa
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: stt-data
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  capacity:
+    storage: 20Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain   # borrar el PVC nunca destruye el dataset
+  storageClassName: openebs-zfs
+  volumeMode: Filesystem
+  claimRef:                       # reservado solo para este PVC
+    namespace: stt
+    name: stt-data
+  csi:
+    driver: zfs.csi.openebs.io
+    fsType: zfs
+    volumeHandle: stt-data        # = metadata.name del ZFSVolume
+    volumeAttributes:
+      openebs.io/poolname: polonia
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: openebs.io/nodeid
+              operator: In
+              values: [server-debian]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: stt-data
+  namespace: stt
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  storageClassName: openebs-zfs
+  volumeName: stt-data
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi

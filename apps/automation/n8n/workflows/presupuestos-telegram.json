@@ -1,0 +1,1270 @@
+{
+  "name": "Presupuestos por voz (Telegram → STT → DeepSeek → Excel)",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 📌 PRESUPUESTOS POR VOZ — Léeme primero\n\n**Qué hace este workflow**\nEl empresario envía por Telegram un audio (nota de voz o archivo) con la conversación con el cliente. El flujo:\n1. Descarga el audio de Telegram.\n2. Lo transcribe en local con **stt-api** (WhisperX + pyannote; separa hablantes).\n3. Lo analiza con **DeepSeek V4.1 Flash 1214** vía **OpenRouter** (salida JSON estructurada).\n4. Genera el Excel con **presupuesto-api** (catálogo de precios + cálculo + .xlsx).\n5. Devuelve por Telegram el Excel + un resumen con totales, partidas pendientes y dudas.\n\n**Antes de activarlo (3 pasos)**\n1. **Credenciales** (menú *Credentials* de n8n). Edita las que llevan «(EDITAR)»:\n   - `Telegram - Presupuestos (EDITAR)`: token del bot de @BotFather.\n   - `OpenRouter - Presupuestos (EDITAR)`: `Authorization: Bearer sk-or-v1-...` (tu API key de OpenRouter).\n   - `STT API - Presupuestos` y `Presupuesto API - Presupuestos`: ya llevan los tokens internos; solo cambian si rotas los Secret.\n2. Comprueba que los pods `stt-api` (ns `stt`) y `presupuesto-api` (ns `presupuestos`) están Running en k3s.\n3. Activa el workflow con el interruptor **Active** (arriba a la derecha) y envía un audio al bot.\n\n**Importante**\n- Es un **borrador**: el empresario debe revisar el Excel y las dudas antes de enviarlo al cliente.\n- El audio se procesa en el servidor Debian (no sale de casa). Solo la transcripción se envía a OpenRouter.\n- El workflow se importa **inactivo**. Los webhooks (Telegram, Wait) se registran al activarlo.",
+        "height": 640,
+        "width": 460
+      },
+      "id": "3fa1e171-109c-5854-9ab2-209c98dc01a5",
+      "name": "NOTA 0 - Leeme primero",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1900,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🔐 Privacidad, RGPD y costes\n\n- **Audio**: se queda en el servidor Debian (stt-api, ns `stt`). Se borra el audio original al terminar el trabajo; los resultados se eliminan a los 3 días (`RETENTION_DAYS`).\n- **Transcripción**: se envía a OpenRouter (DeepSeek). Incluye nombres, direcciones y medidas de clientes: informa y pide consentimiento para grabar; valora pseudonimizar antes de enviar si es necesario.\n- **Coste**: DeepSeek V4.1 Flash 1214 en OpenRouter cuesta del orden de céntimos por presupuesto. El coste real de cada llamada queda en el campo `usage.cost` y se guarda en el Excel (hoja *Datos extraídos*) y en PostgreSQL (`coste_openrouter_usd`).\n- **Secretos**: los tokens internos de stt-api/presupuesto-api están en los Secrets de k8s y en credenciales de n8n; no están en Git (repo público).",
+        "height": 380,
+        "width": 460
+      },
+      "id": "4daf3492-4880-5c62-a307-16ebcd363d51",
+      "name": "NOTA 7 - Privacidad RGPD y costes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1900,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1️⃣ Entrada por Telegram\n\n- **Telegram Trigger**: se dispara con cualquier mensaje del bot.\n- **Configuracion y filtro** (nodo Code): aquí está toda la configuración editable (endpoints, modelo, diarización, % de cálculo, usuarios autorizados). Ver la nota «⚙️ CONFIGURACIÓN» más abajo.\n- **¿Es audio valido?**: solo continúa si el mensaje trae una nota de voz, un audio o un documento de audio (`.ogg/.mp3/.m4a/.wav...`).\n- Si no es audio, **¿Responder ayuda?** envía un mensaje explicando cómo usarlo (solo en chats privados; ignora `no_autorizado`).\n- Límite de Telegram Bot API para descargar archivos: **20 MB** (aprox. 1–2 h en nota de voz OGG/Opus; para audios más largos, comprímelos o divídelos).",
+        "height": 300,
+        "width": 1040
+      },
+      "id": "51be5601-9ba4-564a-9d5f-0c3c8a0ddc83",
+      "name": "NOTA 1 - Entrada Telegram",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1380,
+        -340
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## ⚙️ Configuración del flujo\n\nSe edita en el nodo Code **«Configuracion y filtro»**, objeto `CFG`:\n- `stt_url`, `presupuesto_url`, `openrouter_url`: servicios internos del clúster.\n- `modelo`: `deepseek/deepseek-v4.1-flash-1214` (OpenRouter).\n- `diarizar`, `min_speakers`, `max_speakers`: para conversación empresario+cliente usa `true` / 2 / 3; si es una nota de una sola persona, `diarizar: 'false'`.\n- `iva_pct`, `gg_pct`, `beneficio_pct`: porcentajes que se pasan a presupuesto-api (suelen venir del servidor; aquí puedes sobreescribirlos).\n- `max_intentos`: 240 × 30 s = **2 h** de espera máxima de transcripción (la CPU del Debian es lenta con audios largos).\n- `usuarios_permitidos`: IDs de Telegram separados por comas (`123456789,987654321`). Vacío = cualquiera que hable con el bot.\n\nTras cambiar algo: **guarda** el workflow. Si cambias el modelo o los porcentajes, no hace falta tocar nada más.",
+        "height": 360,
+        "width": 520
+      },
+      "id": "91ddf611-28ea-598e-9e09-24c82118a210",
+      "name": "NOTA 2 - Configuracion",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -320,
+        -440
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2️⃣ Descarga del audio y transcripción local (stt-api)\n\n- **Descargar audio (Telegram)**: usa la operación *Get File* del nodo Telegram; deja el archivo en el binario `data`.\n- **Datos del trabajo**: conserva el binario y añade la configuración + `chat_id`.\n- **Crear trabajo STT**: `POST {stt_url}/v1/jobs` (multipart con el audio + idioma + diarización + min/max hablantes). Usa la credencial `STT API - Presupuestos`. Devuelve `job_id` (202) y el trabajo se procesa en cola (una transcripción a la vez).\n- **Contexto STT** guarda `chat_id`, `job_id` e intento=0; se envía un aviso al usuario de que la transcripción ha empezado.\n- **Bucle de espera**: `Esperar` (30 s) → `Consultar trabajo STT` (GET `/v1/jobs/{job_id}`) → `Unir estado y contexto` (Merge por posición: une la respuesta con el contexto porque el HTTP sustituye el JSON) → `¿Terminado?` (`status === 'done'`).\n  - Si `status === 'error'` o se supera `max_intentos` → **Notificar error STT** por Telegram.\n  - Si sigue `queued`/`running` → **Siguiente intento** (suma 1 a `intento`) → vuelve a `Esperar`.\n- El resultado incluye `transcript` (turnos con `[SPEAKER_00 00:00:03-00:00:15] texto`), `turns`, `speakers` y `warnings`.\n- En CPU, un audio de 1 hora puede tardar bastante: es normal ver `running` con progreso durante muchos minutos. El resultado se guarda 3 días (`RETENTION_DAYS`).",
+        "height": 330,
+        "width": 760
+      },
+      "id": "fef70651-cdf5-5407-981a-a69ab5e3f308",
+      "name": "NOTA 3 - STT local",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        240,
+        -360
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3️⃣ Análisis con DeepSeek V4.1 Flash 1214 (OpenRouter)\n\n- **Preparar analisis IA** (Code): construye el prompt y el cuerpo de la petición. Aquí se editan:\n  - `SYSTEM_PROMPT`: reglas de extracción (no inventar medidas, dudas, roles, capítulos...).\n  - `SCHEMA`: JSON Schema estricto de salida (`response_format: json_schema`, `strict: true`).\n  - `provider.require_parameters: true` y `data_collection: 'deny'` (privacidad; ver nota de problemas comunes).\n  - `reasoning: { enabled: false }` para desactivar el modo pensamiento (más rápido y barato).\n- **Analizar con DeepSeek (OpenRouter)**: `POST https://openrouter.ai/api/v1/chat/completions` con la credencial `OpenRouter - Presupuestos (EDITAR)`.\n- **Procesar respuesta IA** (Code): extrae `choices[0].message.content`, lo parsea como JSON, valida que exista `partidas` y guarda el coste real (`usage.cost`, en USD) en `meta.coste_openrouter_usd`.\n- Si la IA falla o devuelve JSON inválido → **Notificar error IA** por Telegram.\n- Para cambiar de modelo: edita `cfg_modelo` en «Configuracion y filtro». Para cambiar el prompt o las reglas, edita el nodo «Preparar analisis IA».",
+        "height": 330,
+        "width": 760
+      },
+      "id": "034560dc-b728-54f3-adfd-18779c24ed84",
+      "name": "NOTA 4 - DeepSeek OpenRouter",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1020,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 4️⃣ Generación del Excel (presupuesto-api)\n\n- **Generar presupuesto (presupuesto-api)**: `POST {presupuesto_url}/v1/presupuestos/generar` con el JSON de la IA + `opciones` (IVA, GG, beneficio) + `meta`. Usa la credencial `Presupuesto API - Presupuestos`.\n- El servicio (Python, sin IA):\n  - empareja cada partida con el **catálogo histórico** de la empresa (PostgreSQL),\n  - calcula `cantidad × precio` con Decimal (solo lo que tiene precio, cantidad y unidad compatible),\n  - marca como **pendientes** las partidas sin precio/cantidad/unidad o con confianza baja,\n  - genera un `.xlsx` con 3 hojas: *Presupuesto* (con fórmulas), *Pendiente de revisar* (partidas, dudas y avisos) y *Datos extraídos* (trazabilidad + coste IA).\n- La respuesta incluye `resumen` (totales), `lineas`, `lineas_pendientes`, `dudas`, `avisos` y `archivo_url`.\n- **Catálogo**: se alimenta con `POST /v1/catalogo/importar` (ver README de presupuesto-api). Sin catálogo, todas las partidas saldrán como «Sin precio en catálogo» hasta que importes presupuestos históricos.",
+        "height": 330,
+        "width": 1000
+      },
+      "id": "ff22874f-2aff-554c-be0b-84794849553d",
+      "name": "NOTA 5 - Presupuesto API Excel",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1820,
+        -360
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 5️⃣ Envío por Telegram\n\n- **Preparar envio** (Code): formatea los importes en euros (`Intl.NumberFormat('es-ES')`), construye el pie del documento (`caption`, máx. 1024 caracteres) y el mensaje de resumen (máx. 3900 caracteres) con totales, partidas pendientes, dudas y coste IA. Edita los textos aquí.\n- **Descargar Excel**: `GET {presupuesto_url}{archivo_url}` con la credencial de presupuesto-api; respuesta en binario `data`.\n- **Enviar Excel**: nodo Telegram *Send Document* con el binario `data` y el `caption`.\n- **Enviar resumen y dudas**: nodo Telegram *Send Message* con el resumen largo.\n\nEl cliente final NO recibe nada directamente: el borrador llega solo al chat que envió el audio (el empresario).",
+        "height": 300,
+        "width": 700
+      },
+      "id": "227f8676-dfd8-5757-8d8c-9b1493c2b3d6",
+      "name": "NOTA 6 - Envio Telegram",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2860,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 🛠️ Errores, reintentos y mantenimiento\n\n- **Notificar error STT**: avisa si la transcripción falla o supera 2 h. Revisa logs: `kubectl -n stt logs deploy/stt-api -f`.\n- **Siguiente intento**: suma 1 a `intento` y vuelve a `Esperar`. No cambies el nombre del nodo `Esperar` ni el de `Restaurar contexto` sin revisar las conexiones.\n- **Notificar error IA**: la IA no devolvió JSON válido o truncó la respuesta. Mira la ejecución en n8n (pestaña *Executions*), el mensaje de error y el campo `finish_reason`.\n- **Reintentos**: los nodos HTTP tienen `Retry On Fail` (2 intentos). Si un nodo falla definitivamente, la ejecución queda en rojo en *Executions* con el detalle.\n- **Probar sin Telegram**: en *Executions* puedes abrir una ejecución y ver los datos de cada nodo. Para probar `presupuesto-api` a mano, usa `curl` (ver README).\n- **Cambiar de modelo**: `cfg_modelo` en «Configuracion y filtro». Si el nuevo modelo no soporta `json_schema` estricto, cambia `response_format` en «Preparar analisis IA» a `{ type: 'json_object' }` (el prompt ya pide JSON).\n- **Si OpenRouter responde `No endpoints found matching your data policy`**: elimina `data_collection: 'deny'` de `provider` en «Preparar analisis IA» y guarda.\n- **Nunca** pongas API keys en nodos ni en este JSON: usa siempre credenciales de n8n.",
+        "height": 420,
+        "width": 620
+      },
+      "id": "cce43505-522d-51b7-b811-38057286db33",
+      "name": "NOTA 8 - Errores y mantenimiento",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3600,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "id": "df985d1c-d63b-51e8-8490-f4695ff3c0e8",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1320,
+        120
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegramPresup01",
+          "name": "Telegram - Presupuestos (EDITAR)"
+        }
+      },
+      "webhookId": "aad67143-ad3e-52df-93cf-4a400ccebee8"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// ============================================================\n// ⚙️ CONFIGURACIÓN DEL FLUJO (edita aquí lo que necesites)\n// ============================================================\nconst CFG = {\n  stt_url: 'http://stt-api.stt.svc.cluster.local:8000',\n  presupuesto_url: 'http://presupuesto-api.presupuestos.svc.cluster.local:8000',\n  openrouter_url: 'https://openrouter.ai/api/v1/chat/completions',\n  modelo: 'deepseek/deepseek-v4.1-flash-1214',\n  idioma: 'es',\n  // Diarización (separar hablantes):\n  //  - Conversación empresario + cliente: diarizar 'true', min_speakers 2, max_speakers 3 (o 2/2 si solo hablan dos)\n  //  - Nota de voz de una sola persona: diarizar 'false'\n  diarizar: 'true',\n  min_speakers: 2,\n  max_speakers: 3,\n  // Parámetros de cálculo que se envían a presupuesto-api (sobreescriben los del servidor)\n  iva_pct: 21,\n  gg_pct: 0,          // gastos generales (%) sobre subtotal\n  beneficio_pct: 0,   // beneficio industrial (%) sobre subtotal + GG\n  // Polling de la transcripción: el nodo \"Esperar\" espera 30 s; 240 intentos = 2 horas máx.\n  max_intentos: 240,\n  // IDs numéricos de Telegram autorizados, separados por comas. Vacío = cualquiera.\n  usuarios_permitidos: '',\n};\n\n// --- No hace falta tocar nada de aquí para abajo ---\nconst input = $input.first().json;\nconst msg = input.message || input.channel_post || {};\nconst chatId = msg.chat?.id ?? null;\nconst userId = msg.from?.id ?? null;\nconst username = msg.from?.username || msg.from?.first_name || '';\nconst permitidos = String(CFG.usuarios_permitidos || '').split(',').map(s => s.trim()).filter(Boolean);\n\nlet esAudio = false;\nlet motivo = '';\nlet fileId = null;\nlet tipoAudio = null;\nlet fileName = null;\nlet mimeType = null;\n\nif (permitidos.length && !permitidos.includes(String(userId))) {\n  motivo = 'no_autorizado';\n} else if (msg.voice?.file_id) {\n  esAudio = true;\n  tipoAudio = 'voice';\n  fileId = msg.voice.file_id;\n  fileName = 'nota_de_voz.ogg';\n  mimeType = msg.voice.mime_type || 'audio/ogg';\n} else if (msg.audio?.file_id) {\n  esAudio = true;\n  tipoAudio = 'audio';\n  fileId = msg.audio.file_id;\n  fileName = msg.audio.file_name || 'audio.mp3';\n  mimeType = msg.audio.mime_type || 'audio/mpeg';\n} else if (msg.document?.file_id) {\n  const name = msg.document.file_name || 'documento';\n  const mime = msg.document.mime_type || '';\n  if (mime.startsWith('audio/') || /\\.(ogg|oga|opus|mp3|m4a|wav|flac|aac|amr|wma)$/i.test(name)) {\n    esAudio = true;\n    tipoAudio = 'document';\n    fileId = msg.document.file_id;\n    fileName = name;\n    mimeType = mime || 'application/octet-stream';\n  }\n}\nif (!esAudio && motivo === '') motivo = 'no_audio';\n\nreturn [{\n  json: {\n    // Configuración (la usan los nodos siguientes)\n    cfg_stt_url: CFG.stt_url,\n    cfg_presupuesto_url: CFG.presupuesto_url,\n    cfg_openrouter_url: CFG.openrouter_url,\n    cfg_modelo: CFG.modelo,\n    cfg_idioma: CFG.idioma,\n    cfg_diarizar: CFG.diarizar,\n    cfg_min_speakers: CFG.min_speakers,\n    cfg_max_speakers: CFG.max_speakers,\n    cfg_iva_pct: CFG.iva_pct,\n    cfg_gg_pct: CFG.gg_pct,\n    cfg_beneficio_pct: CFG.beneficio_pct,\n    cfg_max_intentos: CFG.max_intentos,\n    // Datos del mensaje\n    es_audio: esAudio,\n    motivo,\n    chat_id: chatId,\n    user_id: userId,\n    username,\n    message_id: msg.message_id ?? null,\n    file_id: fileId,\n    tipo_audio: tipoAudio,\n    file_name: fileName,\n    mime_type: mimeType,\n    caption: msg.caption || null,\n  },\n}];\n"
+      },
+      "id": "eeba9b5b-9a1c-561f-af4a-b1a07f8d841e",
+      "name": "Configuracion y filtro",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1040,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-es-audio",
+              "leftValue": "={{ $json.es_audio }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "465415a2-8613-5288-a8d7-5eec176eea05",
+      "name": "¿Es audio valido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -760,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-ayuda",
+              "leftValue": "={{ $json.motivo === 'no_audio' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "018de509-a637-5a90-9616-1022a73241ec",
+      "name": "¿Responder ayuda?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -480,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "👋 Soy el asistente de presupuestos.\n\nEnvíame una nota de voz (o un archivo de audio) con la conversación con el cliente: el cliente explica lo que quiere y tú das medidas, calidades y lo que necesita la obra.\n\nTe devolveré un borrador de presupuesto en Excel con las partidas calculadas y las dudas a confirmar.\n\n⚠️ El resultado es un borrador: revísalo antes de enviarlo al cliente.",
+        "additionalFields": {}
+      },
+      "id": "3c024460-8b80-5ecd-871e-4d83dff1dc93",
+      "name": "Enviar ayuda",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -200,
+        360
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegramPresup01",
+          "name": "Telegram - Presupuestos (EDITAR)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "get",
+        "fileId": "={{ $json.file_id }}",
+        "download": true,
+        "additionalFields": {}
+      },
+      "id": "651e8322-d9eb-5a34-82db-a46037cf37e0",
+      "name": "Descargar audio (Telegram)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -200,
+        120
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegramPresup01",
+          "name": "Telegram - Presupuestos (EDITAR)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ee2cef37-f935-5b56-8364-3f0665ecce15",
+              "name": "chat_id",
+              "value": "={{ $('Configuracion y filtro').first().json.chat_id }}",
+              "type": "string"
+            },
+            {
+              "id": "ce4c9e6c-c775-543c-8db6-000a5a4df9e5",
+              "name": "cfg_stt_url",
+              "value": "={{ $('Configuracion y filtro').first().json.cfg_stt_url }}",
+              "type": "string"
+            },
+            {
+              "id": "1252fcd5-1dd6-5ba4-8956-9732195feeea",
+              "name": "cfg_presupuesto_url",
+              "value": "={{ $('Configuracion y filtro').first().json.cfg_presupuesto_url }}",
+              "type": "string"
+            },
+            {
+              "id": "876e7365-7748-58cd-a897-7e3b8cce46ea",
+              "name": "cfg_openrouter_url",
+              "value": "={{ $('Configuracion y filtro').first().json.cfg_openrouter_url }}",
+              "type": "string"
+            },
+            {
+              "id": "2a53f1ff-45d8-5a0c-b3e3-e0e97ae43dcf",
+              "name": "cfg_modelo",
+              "value": "={{ $('Configuracion y filtro').first().json.cfg_modelo }}",
+              "type": "string"
+            },
+            {
+              "id": "547bac66-c360-5618-a7c8-6b8dad48f1d2",
+              "name": "cfg_idioma",
+              "value": "={{ $('Configuracion y filtro').first().json.cfg_idioma }}",
+              "type": "string"
+            },
+            {
+              "id": "22b100dd-5c38-5084-a1c5-87ebf6819f74",
+              "name": "cfg_diarizar",
+              "value": "={{ $('Configuracion y filtro').first().json.cfg_diarizar }}",
+              "type": "string"
+            },
+            {
+              "id": "1feac74c-0238-5d33-939b-809eac4fc104",
+              "name": "cfg_min_speakers",
+              "value": "={{ $('Configuracion y filtro').first().json.cfg_min_speakers }}",
+              "type": "number"
+            },
+            {
+              "id": "a89fb9a7-e68b-5cbc-85bf-0d7c62d3e6a1",
+              "name": "cfg_max_speakers",
+              "value": "={{ $('Configuracion y filtro').first().json.cfg_max_speakers }}",
+              "type": "number"
+            },
+            {
+              "id": "7bc1754c-0419-5ee3-9edf-35b09084d432",
+              "name": "cfg_iva_pct",
+              "value": "={{ $('Configuracion y filtro').first().json.cfg_iva_pct }}",
+              "type": "number"
+            },
+            {
+              "id": "9b5ad6a1-4f1a-588a-9a68-7ffdb76ff00b",
+              "name": "cfg_gg_pct",
+              "value": "={{ $('Configuracion y filtro').first().json.cfg_gg_pct }}",
+              "type": "number"
+            },
+            {
+              "id": "7d836229-0aaf-54ac-b7c1-ba1a8c2945a2",
+              "name": "cfg_beneficio_pct",
+              "value": "={{ $('Configuracion y filtro').first().json.cfg_beneficio_pct }}",
+              "type": "number"
+            },
+            {
+              "id": "dd994708-6aa4-552f-807e-73c1dfb1f4a1",
+              "name": "cfg_max_intentos",
+              "value": "={{ $('Configuracion y filtro').first().json.cfg_max_intentos }}",
+              "type": "number"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {
+          "stripBinary": false
+        }
+      },
+      "id": "39924066-571b-5b9d-9790-5c3f150c49a7",
+      "name": "Datos del trabajo",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        80,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.cfg_stt_url }}/v1/jobs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "file",
+              "parameterType": "formBinaryData",
+              "inputDataFieldName": "data"
+            },
+            {
+              "name": "language",
+              "parameterType": "formData",
+              "value": "={{ $json.cfg_idioma }}"
+            },
+            {
+              "name": "diarize",
+              "parameterType": "formData",
+              "value": "={{ $json.cfg_diarizar }}"
+            },
+            {
+              "name": "min_speakers",
+              "parameterType": "formData",
+              "value": "={{ $json.cfg_min_speakers }}"
+            },
+            {
+              "name": "max_speakers",
+              "parameterType": "formData",
+              "value": "={{ $json.cfg_max_speakers }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "8ada6a6c-e1c1-5d0f-b72f-a8de2cad3931",
+      "name": "Crear trabajo STT",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        360,
+        120
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "sttApiPresup01xx",
+          "name": "STT API - Presupuestos"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ee2cef37-f935-5b56-8364-3f0665ecce15",
+              "name": "chat_id",
+              "value": "={{ $('Datos del trabajo').first().json.chat_id }}",
+              "type": "string"
+            },
+            {
+              "id": "cdf19574-3032-55ba-882f-d2a4969ad3e3",
+              "name": "job_id",
+              "value": "={{ $json.job_id }}",
+              "type": "string"
+            },
+            {
+              "id": "ed3c7035-ced9-5b1c-9f07-df45ba2e5d56",
+              "name": "cfg_stt_url",
+              "value": "={{ $('Datos del trabajo').first().json.cfg_stt_url }}",
+              "type": "string"
+            },
+            {
+              "id": "d2837e0f-373a-5167-8f92-b932bcf645de",
+              "name": "cfg_max_intentos",
+              "value": "={{ $('Datos del trabajo').first().json.cfg_max_intentos }}",
+              "type": "number"
+            },
+            {
+              "id": "b011e570-c3c1-537a-9192-2ba72bc5f788",
+              "name": "intento",
+              "value": "0",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "791ffd07-bf2a-5184-b581-b12f3f7a6c4e",
+      "name": "Contexto STT",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        640,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "🎙️ Audio recibido. Transcribiendo la conversación en local (separando hablantes).\n\nPuede tardar varios minutos; te aviso cuando el borrador esté listo.",
+        "additionalFields": {}
+      },
+      "id": "29f09cc6-cf07-5a26-b8b8-4cc5ecf16188",
+      "name": "Aviso transcripcion",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        920,
+        120
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegramPresup01",
+          "name": "Telegram - Presupuestos (EDITAR)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ee2cef37-f935-5b56-8364-3f0665ecce15",
+              "name": "chat_id",
+              "value": "={{ $('Contexto STT').first().json.chat_id }}",
+              "type": "string"
+            },
+            {
+              "id": "cdf19574-3032-55ba-882f-d2a4969ad3e3",
+              "name": "job_id",
+              "value": "={{ $('Contexto STT').first().json.job_id }}",
+              "type": "string"
+            },
+            {
+              "id": "ed3c7035-ced9-5b1c-9f07-df45ba2e5d56",
+              "name": "cfg_stt_url",
+              "value": "={{ $('Contexto STT').first().json.cfg_stt_url }}",
+              "type": "string"
+            },
+            {
+              "id": "d2837e0f-373a-5167-8f92-b932bcf645de",
+              "name": "cfg_max_intentos",
+              "value": "={{ $('Contexto STT').first().json.cfg_max_intentos }}",
+              "type": "number"
+            },
+            {
+              "id": "b011e570-c3c1-537a-9192-2ba72bc5f788",
+              "name": "intento",
+              "value": "={{ $('Contexto STT').first().json.intento }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "76efc6f7-fcf7-5095-91dc-1d06e8c50158",
+      "name": "Restaurar contexto",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1200,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 30,
+        "unit": "seconds",
+        "resume": "timeInterval"
+      },
+      "id": "2106550e-57c4-5050-bdf9-c1afa680ef6d",
+      "name": "Esperar",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1480,
+        120
+      ],
+      "webhookId": "775cc285-973f-5523-a9ca-5a0339249077"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.cfg_stt_url }}/v1/jobs/{{ $json.job_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "3fde8e6e-80e6-5827-8879-04a422babb32",
+      "name": "Consultar trabajo STT",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        40
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "sttApiPresup01xx",
+          "name": "STT API - Presupuestos"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "id": "77930184-38a2-58e8-830c-bb7e23e94be6",
+      "name": "Unir estado y contexto",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2040,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-done",
+              "leftValue": "={{ $json.status === 'done' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3627a489-da6c-5c96-9452-e73fa92a5af3",
+      "name": "¿Terminado?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2320,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-error-timeout",
+              "leftValue": "={{ $json.status === 'error' || Number($json.intento || 0) >= Number($json.cfg_max_intentos || 240) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b5dd83c4-47e2-5273-8086-bca71f5b683f",
+      "name": "¿Error o timeout?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2600,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "=⚠️ No se pudo completar la transcripción del audio.\n\nDetalle: {{ $json.error || 'tiempo de espera agotado (el audio puede ser demasiado largo para la CPU del servidor)' }}\n\nPuedes probar con un audio más corto o revisar los logs de stt-api.",
+        "additionalFields": {}
+      },
+      "id": "326f6f4d-58a0-5955-8cc3-1af27b10e56f",
+      "name": "Notificar error STT",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2880,
+        160
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegramPresup01",
+          "name": "Telegram - Presupuestos (EDITAR)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "63b92950-1915-5efa-8aa1-08bcc4bd455c",
+              "name": "intento",
+              "value": "={{ Number($json.intento || 0) + 1 }}",
+              "type": "number"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "9c4e1596-4a4a-5761-9dea-dba646eee452",
+      "name": "Siguiente intento",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2880,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Construye el prompt y el cuerpo de la petición a OpenRouter (DeepSeek V4.1 Flash 1214).\n// Entrada: objeto combinado de \"Unir estado y contexto\" (contexto + resultado de stt-api).\nconst d = $input.first().json;\nconst transcript = String(d.transcript || '').trim();\nconst warnings = Array.isArray(d.warnings) ? d.warnings : [];\nconst speakers = Array.isArray(d.speakers) ? d.speakers : [];\nconst duracion = Number(d.audio_duration_s || 0);\n\nconst SYSTEM_PROMPT = `Eres un asistente experto en presupuestos de obra y reformas en España. Recibes la transcripción de una conversación (normalmente entre un empresario de la construcción y un cliente) etiquetada por hablantes anónimos (SPEAKER_00, SPEAKER_01...). Tu tarea es extraer la información necesaria para preparar un presupuesto y devolverla como JSON conforme al esquema.\n\nREGLAS OBLIGATORIAS:\n1. Identifica por el contenido quién es el empresario (aporta soluciones técnicas, medidas, cómo ejecutar la obra) y quién es el cliente (pide cambios, describe lo que quiere). Las etiquetas SPEAKER_XX son anónimas: no asumas que SPEAKER_00 es siempre el empresario. Si no está claro, usa \"dudoso\" en quien_lo_pide y añádelo a avisos.\n2. Extrae SOLO lo que se deduce de la conversación. No inventes medidas, materiales, precios ni partidas. Si falta una medida necesaria, deja cantidad en null y formula la pregunta concreta en \"dudas\".\n3. Divide el trabajo en partidas concretas y presupuestables (una por tajo/material/instalación). Usa descripciones técnicas claras y concisas, similares a las de un presupuesto de obra (p. ej. \"Demolición de alicatado existente en paredes\", \"Solado de gres porcelánico 60x60 cm\", \"Punto de luz empotrado\").\n4. capitulo: clasifica cada partida en un capítulo de obra (Demoliciones, Albañilería, Solados y Alicatados, Pintura, Fontanería, Electricidad, Carpintería, Climatización, Cubiertas, Varios...).\n5. unidad: usa unidades estándar: m2, m3, ml, ud, kg, h, global. cantidad: número (sin unidad) SOLO si se puede calcular con medidas explícitas de la conversación; si haces un cálculo, explica la operación en \"medicion\" (p. ej. \"2,5 x 2,4 = 6,0 m2\"). Si no hay medida suficiente, cantidad = null.\n6. calidad_material: especificaciones mencionadas (material, acabado, tamaño...). notas: condiciones relevantes para esa partida (acceso, retirada de muebles, etc.).\n7. quien_lo_pide: \"cliente\" si lo pide el cliente, \"empresario\" si lo propone o indica el empresario, \"ambos\", o \"dudoso\".\n8. confianza: número entre 0 y 1 sobre la certeza de la partida y su cantidad (0.6 o menos si hay dudas de transcripción o de medida).\n9. dudas: preguntas concretas que habría que hacer al cliente o al empresario antes de cerrar el presupuesto (medidas que faltan, calidades no decididas, si se incluye algo dudoso). NO inventes respuestas.\n10. avisos: contradicciones, cambios de opinión, frases ininteligibles o posibles errores de transcripción que afecten al presupuesto.\n11. estancias: lista de estancias mencionadas (baño, cocina, salón, pasillo, terraza...). condiciones: condiciones u observaciones generales de la obra. plazo_estimado: si se menciona. resumen: 2-4 frases con lo esencial de la conversación.\n12. tipo_obra: \"reforma\", \"obra_nueva\", \"rehabilitacion\", \"ampliacion\" u \"otro\" (null si no se sabe).\n13. cliente: SOLO datos que aparezcan en la conversación (nombre, teléfono, dirección de la obra, población). Si no aparecen, null.\n14. Los precios NO se extraen aquí: el catálogo de la empresa y el cálculo se hacen después. No incluyas importes.\n15. Devuelve únicamente el objeto JSON, sin texto adicional ni markdown.`;\n\nconst SCHEMA = {\n  type: 'object',\n  additionalProperties: false,\n  required: ['cliente', 'tipo_obra', 'descripcion_obra', 'ubicacion', 'estancias', 'partidas', 'condiciones', 'plazo_estimado', 'dudas', 'avisos', 'resumen'],\n  properties: {\n    cliente: {\n      type: 'object', additionalProperties: false,\n      required: ['nombre', 'telefono', 'direccion_obra', 'poblacion'],\n      properties: {\n        nombre: { type: ['string', 'null'] },\n        telefono: { type: ['string', 'null'] },\n        direccion_obra: { type: ['string', 'null'] },\n        poblacion: { type: ['string', 'null'] },\n      },\n    },\n    tipo_obra: { type: ['string', 'null'] },\n    descripcion_obra: { type: ['string', 'null'] },\n    ubicacion: { type: ['string', 'null'] },\n    estancias: { type: 'array', items: { type: 'string' } },\n    partidas: {\n      type: 'array',\n      items: {\n        type: 'object', additionalProperties: false,\n        required: ['descripcion', 'capitulo', 'unidad', 'cantidad', 'medicion', 'calidad_material', 'notas', 'quien_lo_pide', 'confianza'],\n        properties: {\n          descripcion: { type: 'string' },\n          capitulo: { type: ['string', 'null'] },\n          unidad: { type: ['string', 'null'] },\n          cantidad: { type: ['number', 'null'] },\n          medicion: { type: ['string', 'null'] },\n          calidad_material: { type: ['string', 'null'] },\n          notas: { type: ['string', 'null'] },\n          quien_lo_pide: { type: ['string', 'null'] },\n          confianza: { type: ['number', 'null'] },\n        },\n      },\n    },\n    condiciones: { type: 'array', items: { type: 'string' } },\n    plazo_estimado: { type: ['string', 'null'] },\n    dudas: { type: 'array', items: { type: 'string' } },\n    avisos: { type: 'array', items: { type: 'string' } },\n    resumen: { type: ['string', 'null'] },\n  },\n};\n\nconst userContent = [\n  'Transcripción de la conversación (etiquetas de hablante anónimas):',\n  transcript || '(transcripción vacía)',\n  '',\n  'Datos técnicos del audio:',\n  `- Duración: ${duracion.toFixed(1)} segundos`,\n  `- Hablantes detectados: ${speakers.length ? speakers.join(', ') : 'no determinados'}`,\n  `- Diarización (separación de hablantes): ${d.diarized ? 'sí' : 'no'}`,\n  warnings.length ? `- Avisos del transcriptor: ${warnings.join(' | ')}` : '- Sin avisos del transcriptor',\n].join('\\n');\n\nconst openrouterBody = {\n  model: d.cfg_modelo,\n  messages: [\n    { role: 'system', content: SYSTEM_PROMPT },\n    { role: 'user', content: userContent },\n  ],\n  response_format: {\n    type: 'json_schema',\n    json_schema: { name: 'presupuesto_extraido', strict: true, schema: SCHEMA },\n  },\n  // require_parameters: solo proveedores que soportan structured outputs + reasoning\n  // data_collection: 'deny' evita proveedores que almacenen los datos.\n  // Si OpenRouter devuelve \"No endpoints found matching your data policy\", elimina data_collection.\n  provider: { require_parameters: true, data_collection: 'deny' },\n  reasoning: { enabled: false },   // sin tokens de razonamiento: más rápido y barato\n  temperature: 0.1,\n  max_tokens: 16000,\n};\n\nreturn [{\n  json: {\n    chat_id: d.chat_id,\n    cfg_openrouter_url: d.cfg_openrouter_url,\n    cfg_modelo: d.cfg_modelo,\n    cfg_presupuesto_url: d.cfg_presupuesto_url,\n    cfg_iva_pct: d.cfg_iva_pct,\n    cfg_gg_pct: d.cfg_gg_pct,\n    cfg_beneficio_pct: d.cfg_beneficio_pct,\n    transcripcion_resumen: {\n      job_id: d.job_id,\n      duracion_audio_s: duracion,\n      speakers,\n      diarized: !!d.diarized,\n      warnings,\n      processing_seconds: d.processing_seconds ?? null,\n    },\n    openrouter_body: openrouterBody,\n  },\n}];\n"
+      },
+      "id": "b9d38ed8-f2c0-5454-8317-b53d8d1145a6",
+      "name": "Preparar analisis IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2600,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.cfg_openrouter_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.openrouter_body) }}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "id": "11e11da7-55e2-5a61-b077-ef2a20c63586",
+      "name": "Analizar con DeepSeek (OpenRouter)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2900,
+        -160
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "openRouterPres01",
+          "name": "OpenRouter - Presupuestos (EDITAR)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Parsea y valida la respuesta de OpenRouter y prepara el cuerpo para presupuesto-api.\nconst resp = $input.first().json;\nconst ctx = $('Preparar analisis IA').first().json;\n\nlet ok = false;\nlet error = null;\nlet presupuesto = null;\nlet contentRaw = null;\n\ntry {\n  const choice = resp?.choices?.[0];\n  const content = choice?.message?.content;\n  contentRaw = typeof content === 'string' ? content : null;\n  if (choice?.finish_reason === 'length') {\n    throw new Error('La respuesta de la IA se ha truncado (finish_reason=length). Aumenta max_tokens.');\n  }\n  if (!contentRaw || !contentRaw.trim()) {\n    throw new Error('La IA ha devuelto una respuesta vacía.');\n  }\n  // Por si el modelo envuelve el JSON en ```json ... ```\n  let cleaned = contentRaw.trim();\n  cleaned = cleaned.replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/, '');\n  const first = cleaned.indexOf('{');\n  const last = cleaned.lastIndexOf('}');\n  if (first > 0 || (last >= 0 && last < cleaned.length - 1)) cleaned = cleaned.slice(first, last + 1);\n  const parsed = JSON.parse(cleaned);\n  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {\n    throw new Error('El JSON devuelto no es un objeto.');\n  }\n  if (!Array.isArray(parsed.partidas)) {\n    throw new Error('El JSON devuelto no contiene la lista \"partidas\".');\n  }\n  presupuesto = parsed;\n  ok = true;\n} catch (e) {\n  error = `${e.name || 'Error'}: ${e.message || e}`;\n  // Si había error HTTP de OpenRouter, incluimos su mensaje\n  if (resp?.error) error += ` | OpenRouter: ${JSON.stringify(resp.error).slice(0, 500)}`;\n}\n\nconst usage = resp?.usage || {};\nconst coste = (typeof usage.cost === 'number') ? usage.cost : null;\n\nconst presupuestoApiBody = ok ? {\n  presupuesto,\n  opciones: {\n    iva_pct: ctx.cfg_iva_pct,\n    gastos_generales_pct: ctx.cfg_gg_pct,\n    beneficio_pct: ctx.cfg_beneficio_pct,\n  },\n  meta: {\n    transcripcion_job_id: ctx.transcripcion_resumen.job_id,\n    modelo: ctx.cfg_modelo,\n    coste_openrouter_usd: coste,\n    duracion_audio_s: ctx.transcripcion_resumen.duracion_audio_s,\n    proveedor_openrouter: resp?.provider || null,\n  },\n} : null;\n\nreturn [{\n  json: {\n    ok,\n    error,\n    presupuesto,\n    ia: {\n      modelo: ctx.cfg_modelo,\n      proveedor: resp?.provider || null,\n      finish_reason: resp?.choices?.[0]?.finish_reason || null,\n      usage,\n      coste_openrouter_usd: coste,\n    },\n    chat_id: ctx.chat_id,\n    cfg_presupuesto_url: ctx.cfg_presupuesto_url,\n    transcripcion_resumen: ctx.transcripcion_resumen,\n    presupuesto_api_body: presupuestoApiBody,\n  },\n}];\n"
+      },
+      "id": "a82ce257-c3e6-5478-a79a-fee6d509b9fd",
+      "name": "Procesar respuesta IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3200,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-ia-ok",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equal"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "85debf2b-40fb-550c-acdf-fd9c2bb5dbf7",
+      "name": "¿IA devolvio JSON valido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3500,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Procesar respuesta IA').first().json.chat_id }}",
+        "text": "=⚠️ La IA no ha devuelto un presupuesto válido y no se ha generado el Excel.\n\nDetalle: {{ $('Procesar respuesta IA').first().json.error || 'error desconocido' }}\n\nPuedes reenviar el audio o revisar la ejecución en n8n.",
+        "additionalFields": {}
+      },
+      "id": "a80a32ac-da98-5d57-8926-136de2faf132",
+      "name": "Notificar error IA",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3800,
+        -40
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegramPresup01",
+          "name": "Telegram - Presupuestos (EDITAR)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.cfg_presupuesto_url }}/v1/presupuestos/generar",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.presupuesto_api_body) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "1750c006-7fa0-534d-b68a-3bc54514a118",
+      "name": "Generar presupuesto (presupuesto-api)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3800,
+        -260
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "presApiPresup001",
+          "name": "Presupuesto API - Presupuestos"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 4000
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Prepara los textos que se envían por Telegram y conserva el contexto para descargar el Excel.\nconst r = $input.first().json;                 // respuesta de presupuesto-api\nconst ctx = $('Procesar respuesta IA').first().json;\n\nconst eur = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });\nconst res = r.resumen || {};\nconst cliente = r.cliente || {};\nconst lineas = Array.isArray(r.lineas) ? r.lineas : [];\nconst pendientes = new Set(Array.isArray(r.lineas_pendientes) ? r.lineas_pendientes : []);\nconst dudas = Array.isArray(r.dudas) ? r.dudas : [];\nconst avisos = Array.isArray(r.avisos) ? r.avisos : [];\n\nconst recortar = (texto, max) => {\n  const t = String(texto || '');\n  return t.length <= max ? t : t.slice(0, max - 1).trimEnd() + '…';\n};\n\nconst nombreCliente = cliente.nombre || 'Cliente sin nombre';\nconst caption = recortar([\n  `📄 Borrador de presupuesto ${r.presupuesto_id}`,\n  `Cliente: ${nombreCliente}`,\n  `Total (IVA incluido): ${eur.format(Number(res.total || 0))}`,\n  `Partidas calculadas: ${res.partidas_calculadas ?? 0} de ${res.partidas_total ?? 0} · Pendientes de revisar: ${res.partidas_pendientes ?? 0}`,\n].join('\\n'), 1000);\n\nconst lineasMensaje = [];\nlineasMensaje.push(`✅ Borrador ${r.presupuesto_id} generado`);\nlineasMensaje.push(`Cliente: ${nombreCliente}${r.tipo_obra ? ` · Obra: ${r.tipo_obra}` : ''}`);\nlineasMensaje.push('');\nlineasMensaje.push(`Subtotal: ${eur.format(Number(res.subtotal || 0))}`);\nif (Number(res.gastos_generales_pct || 0) > 0) lineasMensaje.push(`Gastos generales (${res.gastos_generales_pct}%): ${eur.format(Number(res.gastos_generales || 0))}`);\nif (Number(res.beneficio_pct || 0) > 0) lineasMensaje.push(`Beneficio (${res.beneficio_pct}%): ${eur.format(Number(res.beneficio || 0))}`);\nlineasMensaje.push(`IVA (${res.iva_pct ?? 0}%): ${eur.format(Number(res.iva || 0))}`);\nlineasMensaje.push(`TOTAL: ${eur.format(Number(res.total || 0))}`);\nlineasMensaje.push('');\nlineasMensaje.push(`Partidas: ${res.partidas_total ?? 0} detectadas · calculadas: ${res.partidas_calculadas ?? 0} · sin calcular: ${res.partidas_pendientes ?? 0}`);\n\nif (pendientes.size > 0) {\n  lineasMensaje.push('');\n  lineasMensaje.push('⚠️ Partidas que requieren tu revisión (no entran en el total):');\n  lineas.forEach(l => {\n    if (pendientes.has(l.numero)) {\n      const motivo = (l.motivos && l.motivos[0]) ? ` — ${l.motivos[0]}` : '';\n      lineasMensaje.push(`• ${l.descripcion}${motivo}`);\n    }\n  });\n}\nif (dudas.length > 0) {\n  lineasMensaje.push('');\n  lineasMensaje.push('❓ Dudas para confirmar con el cliente/empresario:');\n  dudas.slice(0, 6).forEach((x, i) => lineasMensaje.push(`${i + 1}. ${x}`));\n  if (dudas.length > 6) lineasMensaje.push(`… y ${dudas.length - 6} más (ver hoja «Pendiente de revisar»).`);\n}\nif (avisos.length > 0) {\n  lineasMensaje.push('');\n  lineasMensaje.push(`ℹ️ Avisos: ${avisos.length} (ver Excel, hoja «Pendiente de revisar»).`);\n}\nlineasMensaje.push('');\nlineasMensaje.push('🧾 Revisa el Excel antes de enviarlo al cliente. Es un borrador generado con IA.');\nlineasMensaje.push(`💶 Coste IA de este presupuesto: ${ctx?.ia?.coste_openrouter_usd != null ? '$' + Number(ctx.ia.coste_openrouter_usd).toFixed(4) + ' USD' : 'n/d'}`);\n\nconst mensajeResumen = recortar(lineasMensaje.join('\\n'), 3900);\n\nreturn [{\n  json: {\n    chat_id: ctx.chat_id,\n    presupuesto_url: ctx.cfg_presupuesto_url,\n    archivo_url: r.archivo_url,\n    presupuesto_id: r.presupuesto_id,\n    caption_documento: caption,\n    mensaje_resumen: mensajeResumen,\n  },\n}];\n"
+      },
+      "id": "b97db855-6923-51c2-b4d2-9684e2f4c905",
+      "name": "Preparar envio",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4100,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.presupuesto_url }}{{ $json.archivo_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "dbfcd989-da7e-5bc7-9f9a-006c145e69b3",
+      "name": "Descargar Excel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4400,
+        -260
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "presApiPresup001",
+          "name": "Presupuesto API - Presupuestos"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "operation": "sendDocument",
+        "chatId": "={{ $('Preparar envio').first().json.chat_id }}",
+        "binaryData": true,
+        "binaryPropertyName": "data",
+        "additionalFields": {
+          "caption": "={{ $('Preparar envio').first().json.caption_documento }}"
+        }
+      },
+      "id": "583c7615-aacd-5594-acef-4a338895ff32",
+      "name": "Enviar Excel",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        4700,
+        -260
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegramPresup01",
+          "name": "Telegram - Presupuestos (EDITAR)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Preparar envio').first().json.chat_id }}",
+        "text": "={{ $('Preparar envio').first().json.mensaje_resumen }}",
+        "additionalFields": {}
+      },
+      "id": "55b6edc0-0de4-54e0-9b93-1ce56eb55a3b",
+      "name": "Enviar resumen y dudas",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        5000,
+        -260
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegramPresup01",
+          "name": "Telegram - Presupuestos (EDITAR)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configuracion y filtro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuracion y filtro": {
+      "main": [
+        [
+          {
+            "node": "¿Es audio valido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es audio valido?": {
+      "main": [
+        [
+          {
+            "node": "Descargar audio (Telegram)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿Responder ayuda?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Responder ayuda?": {
+      "main": [
+        [
+          {
+            "node": "Enviar ayuda",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Descargar audio (Telegram)": {
+      "main": [
+        [
+          {
+            "node": "Datos del trabajo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Datos del trabajo": {
+      "main": [
+        [
+          {
+            "node": "Crear trabajo STT",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crear trabajo STT": {
+      "main": [
+        [
+          {
+            "node": "Contexto STT",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contexto STT": {
+      "main": [
+        [
+          {
+            "node": "Aviso transcripcion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aviso transcripcion": {
+      "main": [
+        [
+          {
+            "node": "Restaurar contexto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restaurar contexto": {
+      "main": [
+        [
+          {
+            "node": "Esperar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Esperar": {
+      "main": [
+        [
+          {
+            "node": "Consultar trabajo STT",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Unir estado y contexto",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Consultar trabajo STT": {
+      "main": [
+        [
+          {
+            "node": "Unir estado y contexto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Unir estado y contexto": {
+      "main": [
+        [
+          {
+            "node": "¿Terminado?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Terminado?": {
+      "main": [
+        [
+          {
+            "node": "Preparar analisis IA",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿Error o timeout?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Error o timeout?": {
+      "main": [
+        [
+          {
+            "node": "Notificar error STT",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Siguiente intento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Siguiente intento": {
+      "main": [
+        [
+          {
+            "node": "Esperar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar analisis IA": {
+      "main": [
+        [
+          {
+            "node": "Analizar con DeepSeek (OpenRouter)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analizar con DeepSeek (OpenRouter)": {
+      "main": [
+        [
+          {
+            "node": "Procesar respuesta IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar respuesta IA": {
+      "main": [
+        [
+          {
+            "node": "¿IA devolvio JSON valido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿IA devolvio JSON valido?": {
+      "main": [
+        [
+          {
+            "node": "Generar presupuesto (presupuesto-api)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notificar error IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generar presupuesto (presupuesto-api)": {
+      "main": [
+        [
+          {
+            "node": "Preparar envio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar envio": {
+      "main": [
+        [
+          {
+            "node": "Descargar Excel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Descargar Excel": {
+      "main": [
+        [
+          {
+            "node": "Enviar Excel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar Excel": {
+      "main": [
+        [
+          {
+            "node": "Enviar resumen y dudas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

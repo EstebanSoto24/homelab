@@ -1,0 +1,22 @@
+# Solo el namespace n8n puede llamar a stt-api (el resto del clúster, no).
+# No se define política de egreso: stt-api necesita salir a Internet la primera vez
+# para descargar modelos de Hugging Face / GitHub (Silero) y resolver DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: stt-api-allow-n8n
+  namespace: stt
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: stt-api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: n8n
+      ports:
+        - protocol: TCP
+          port: 8000

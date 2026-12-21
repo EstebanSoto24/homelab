@@ -1,0 +1,74 @@
+# Almacenamiento de presupuesto-api:
+#   /data/entrada    -> copia de los Excel históricos importados
+#   /data/salidas    -> presupuestos .xlsx generados
+#   /data/plantilla  -> reservado para la plantilla corporativa
+#
+# El dataset ZFS se crea ANTES en el host (ver README.md):
+#   sudo zfs create -o mountpoint=legacy -o quota=5G -o atime=off polonia/presupuesto-data
+#
+# 5 GiB es cuota máxima (ZFS solo consume lo usado); el catálogo normalizado vive
+# en PostgreSQL, no aquí. Se puede ampliar después con `sudo zfs set quota=...`.
+---
+apiVersion: zfs.openebs.io/v1
+kind: ZFSVolume
+metadata:
+  name: presupuesto-data           # = dataset polonia/presupuesto-data
+  namespace: openebs
+  labels:
+    kubernetes.io/nodename: server-debian
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  ownerNodeID: server-debian
+  poolName: polonia
+  capacity: "5368709120"           # 5 GiB en bytes = cuota del dataset
+  fsType: zfs
+  volumeType: DATASET
+  shared: "yes"
+status:
+  state: Ready
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: presupuesto-data
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: openebs-zfs
+  volumeMode: Filesystem
+  claimRef:
+    namespace: presupuestos
+    name: presupuesto-data
+  csi:
+    driver: zfs.csi.openebs.io
+    fsType: zfs
+    volumeHandle: presupuesto-data
+    volumeAttributes:
+      openebs.io/poolname: polonia
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: openebs.io/nodeid
+              operator: In
+              values: [server-debian]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: presupuesto-data
+  namespace: presupuestos
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  storageClassName: openebs-zfs
+  volumeName: presupuesto-data
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi

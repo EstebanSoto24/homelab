@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: presupuesto-api
+  namespace: presupuestos
+  labels:
+    app.kubernetes.io/name: presupuesto-api
+    app.kubernetes.io/part-of: presupuestos
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: presupuesto-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

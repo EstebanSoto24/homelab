@@ -1,0 +1,133 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: presupuesto-api
+  namespace: presupuestos
+  labels:
+    app.kubernetes.io/name: presupuesto-api
+    app.kubernetes.io/part-of: presupuestos
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate               # PVC RWO: nunca dos pods escribiendo /data
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: presupuesto-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: presupuesto-api
+        app.kubernetes.io/part-of: presupuestos
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # El dataset ZFS se monta propiedad de root; la imagen corre como UID 10000.
+        - name: fix-permissions
+          image: busybox:1.37
+          command:
+            - sh
+            - -c
+            - chown 10000:10000 /data && chmod 700 /data
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, FOWNER]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      containers:
+        - name: presupuesto-api
+          # Imagen local: se construye en el Debian y se carga en containerd de k3s con
+          # apps/presupuestos/scripts/construir-y-cargar-imagenes.sh (sin registro externo).
+          image: docker.io/library/presupuesto-api:0.1.0
+          imagePullPolicy: Never      # nunca intenta descargarla de Internet
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: TZ
+              value: Europe/Madrid
+            - name: DATA_DIR
+              value: /data
+            # --- Base de datos (PostgreSQL central, BD `presupuestos`) ---
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: presupuesto-secrets
+                  key: database-url
+            # --- Autenticación de la API (la usa n8n) ---
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: presupuesto-secrets
+                  key: api-key
+            # --- Cabecera del presupuesto (EDITA estos valores con los datos reales de la empresa) ---
+            - name: EMPRESA_NOMBRE
+              value: "Empresa de Construcciones"
+            - name: EMPRESA_CIF
+              value: ""
+            - name: EMPRESA_DIRECCION
+              value: ""
+            - name: EMPRESA_TELEFONO
+              value: ""
+            - name: EMPRESA_EMAIL
+              value: ""
+            - name: EMPRESA_WEB
+              value: ""
+            # --- Cálculo (se pueden sobreescribir por petición con "opciones") ---
+            - name: IVA_PCT
+              value: "21"
+            - name: GG_PCT                 # gastos generales (% sobre subtotal)
+              value: "0"
+            - name: BENEFICIO_PCT          # beneficio industrial (% sobre subtotal + GG)
+              value: "0"
+            - name: MATCH_THRESHOLD        # umbral 0..1 de coincidencia con el catálogo
+              value: "0.50"
+            - name: MAX_IMPORT_MB
+              value: "20"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            runAsUser: 10000
+            runAsGroup: 10000
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: presupuesto-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi

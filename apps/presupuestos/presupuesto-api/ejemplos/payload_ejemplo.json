@@ -1,0 +1,200 @@
+{
+  "presupuesto": {
+    "cliente": {
+      "nombre": "María López",
+      "telefono": "600 111 222",
+      "direccion_obra": "C/ Mayor 5, 2ºB",
+      "poblacion": "Valencia"
+    },
+    "tipo_obra": "reforma",
+    "descripcion_obra": "Reforma integral de baño y cambio de suelo del pasillo",
+    "ubicacion": "Valencia",
+    "estancias": ["baño", "pasillo"],
+    "partidas": [
+      {
+        "descripcion": "Demolición de alicatado existente",
+        "capitulo": "Demoliciones",
+        "unidad": "m2",
+        "cantidad": 20,
+        "medicion": "paredes del baño: 2,5 x 2,4 x 2 caras ≈ 24 m2; se ajusta a 20 m2 útiles",
+        "calidad_material": null,
+        "notas": null,
+        "quien_lo_pide": "empresario",
+        "confianza": 0.85
+      },
+      {
+        "descripcion": "Demolición de solado existente",
+        "capitulo": "Demoliciones",
+        "unidad": "m2",
+        "cantidad": 4.5,
+        "medicion": "baño 2,0 x 2,25 = 4,5 m2",
+        "calidad_material": null,
+        "notas": null,
+        "quien_lo_pide": "empresario",
+        "confianza": 0.9
+      },
+      {
+        "descripcion": "Retirada de bañera y sanitarios",
+        "capitulo": "Demoliciones",
+        "unidad": "ud",
+        "cantidad": 1,
+        "medicion": null,
+        "calidad_material": null,
+        "notas": "El cliente retira los muebles del baño antes del inicio.",
+        "quien_lo_pide": "cliente",
+        "confianza": 0.9
+      },
+      {
+        "descripcion": "Impermeabilización de suelo de baño",
+        "capitulo": "Albañilería",
+        "unidad": "m2",
+        "cantidad": 4.5,
+        "medicion": "misma superficie que el solado",
+        "calidad_material": "lámina impermeabilizante con media caña perimetral",
+        "notas": null,
+        "quien_lo_pide": "empresario",
+        "confianza": 0.8
+      },
+      {
+        "descripcion": "Solado de gres porcelánico 60x60 cm",
+        "capitulo": "Solados y Alicatados",
+        "unidad": "m2",
+        "cantidad": 4.5,
+        "medicion": "baño 2,0 x 2,25 = 4,5 m2",
+        "calidad_material": "gres porcelánico antideslizante clase 2, junta de 2 mm",
+        "notas": null,
+        "quien_lo_pide": "cliente",
+        "confianza": 0.85
+      },
+      {
+        "descripcion": "Alicatado de paredes con azulejo 30x60 cm",
+        "capitulo": "Solados y Alicatados",
+        "unidad": "m2",
+        "cantidad": 20,
+        "medicion": "paredes del baño (estimado por el empresario)",
+        "calidad_material": "azulejo tipo hidráulico o liso claro; el cliente está indeciso",
+        "notas": null,
+        "quien_lo_pide": "cliente",
+        "confianza": 0.65
+      },
+      {
+        "descripcion": "Rodapié de gres a juego en pasillo",
+        "capitulo": "Solados y Alicatados",
+        "unidad": "ml",
+        "cantidad": null,
+        "medicion": "no se dio la longitud del pasillo",
+        "calidad_material": "a juego con el solado del pasillo",
+        "notas": null,
+        "quien_lo_pide": "cliente",
+        "confianza": 0.5
+      },
+      {
+        "descripcion": "Punto de agua fría y caliente para lavabo",
+        "capitulo": "Fontanería",
+        "unidad": "ud",
+        "cantidad": 2,
+        "medicion": "2 puntos (lavabo y ducha)",
+        "calidad_material": null,
+        "notas": null,
+        "quien_lo_pide": "empresario",
+        "confianza": 0.8
+      },
+      {
+        "descripcion": "Punto de desagüe para ducha",
+        "capitulo": "Fontanería",
+        "unidad": "ud",
+        "cantidad": 1,
+        "medicion": null,
+        "calidad_material": null,
+        "notas": null,
+        "quien_lo_pide": "empresario",
+        "confianza": 0.85
+      },
+      {
+        "descripcion": "Colocación de plato de ducha de resina 120x70",
+        "capitulo": "Fontanería",
+        "unidad": "ud",
+        "cantidad": 1,
+        "medicion": null,
+        "calidad_material": "resina blanco mate, 120x70 cm",
+        "notas": "Sustituye a la bañera.",
+        "quien_lo_pide": "cliente",
+        "confianza": 0.9
+      },
+      {
+        "descripcion": "Colocación de mampara de ducha abatible",
+        "capitulo": "Fontanería",
+        "unidad": "ud",
+        "cantidad": null,
+        "medicion": null,
+        "calidad_material": "perfil negro, cristal 6 mm; el cliente no ha decidido si la quiere",
+        "notas": null,
+        "quien_lo_pide": "dudoso",
+        "confianza": 0.5
+      },
+      {
+        "descripcion": "Punto de luz empotrado con cableado y mecanismo",
+        "capitulo": "Electricidad",
+        "unidad": "ud",
+        "cantidad": 4,
+        "medicion": "2 en techo + 2 en espejo",
+        "calidad_material": null,
+        "notas": null,
+        "quien_lo_pide": "empresario",
+        "confianza": 0.8
+      },
+      {
+        "descripcion": "Pintura plástica lisa en paredes y techos",
+        "capitulo": "Pintura",
+        "unidad": "m2",
+        "cantidad": null,
+        "medicion": "falta medir el pasillo y el techo del baño",
+        "calidad_material": "blanco mate",
+        "notas": null,
+        "quien_lo_pide": "cliente",
+        "confianza": 0.7
+      },
+      {
+        "descripcion": "Cambio de ventana del baño por una de aluminio con rotura de puente térmico",
+        "capitulo": "Carpintería",
+        "unidad": "ud",
+        "cantidad": 1,
+        "medicion": null,
+        "calidad_material": "aluminio RPT, doble vidrio",
+        "notas": "El cliente lo menciona al final; no hay medidas de la ventana.",
+        "quien_lo_pide": "cliente",
+        "confianza": 0.6
+      }
+    ],
+    "condiciones": [
+      "El cliente retira los muebles del baño antes del inicio de la obra.",
+      "Acceso al edificio en horario de 8:00 a 15:00."
+    ],
+    "plazo_estimado": "3 semanas",
+    "dudas": [
+      "¿Se cambia la bañera por plato de ducha de 120x70? (parece que sí, confirmar)",
+      "¿Se incluye mampara de ducha? El cliente no lo ha decidido.",
+      "¿Qué medidas tiene la ventana del baño?",
+      "¿Se pinta también el pasillo? Falta la longitud y altura de las paredes.",
+      "¿Qué tipo de azulejo quiere finalmente el cliente?"
+    ],
+    "avisos": [
+      "El azulejo del baño se menciona dos veces con acabados distintos (hidráulico y liso claro).",
+      "La medida del pasillo no queda clara en la conversación.",
+      "La ventana del baño se menciona al final sin medidas."
+    ],
+    "resumen": "El cliente quiere reformar el baño: demoler alicatado y solado, impermeabilizar, colocar plato de ducha y mampara (sin decidir), alicatar y solar con gres, renovar puntos de fontanería y electricidad y pintar paredes y techos. También pregunta por cambiar la ventana del baño y el suelo del pasillo."
+  },
+  "opciones": {
+    "iva_pct": 21,
+    "gastos_generales_pct": 13,
+    "beneficio_pct": 6,
+    "notas": "Precio orientativo sujeto a medición en obra."
+  },
+  "meta": {
+    "transcripcion_job_id": "demo-job-0001",
+    "modelo": "deepseek/deepseek-v4.1-flash-1214",
+    "coste_openrouter_usd": 0.0123,
+    "duracion_audio_s": 1860
+  }
+}

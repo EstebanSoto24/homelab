@@ -1,0 +1,17 @@
+# Application de ArgoCD para stt-api (transcripción de audio con hablantes, CPU-only).
+# Los manifiestos viven en apps/presupuestos/stt-api/k8s; el código fuente y el
+# Dockerfile están en apps/presupuestos/stt-api. La sincronización es manual.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: stt-api
+  namespace: argocd
+spec:
+  project: homelab-gitops-esteban
+  destination:
+    namespace: stt
+    server: https://kubernetes.default.svc
+  source:
+    repoURL: https://github.com/EstebanSoto24/homelab.git
+    targetRevision: main
+    path: apps/presupuestos/stt-api/k8s

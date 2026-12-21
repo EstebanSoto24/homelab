@@ -1,0 +1,21 @@
+# Solo el namespace n8n puede llamar a presupuesto-api.
+# Sin política de egreso: necesita DNS y acceso a PostgreSQL (postgre-vyr:5432).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: presupuesto-api-allow-n8n
+  namespace: presupuestos
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: presupuesto-api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: n8n
+      ports:
+        - protocol: TCP
+          port: 8000
