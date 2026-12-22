@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS importaciones_catalogo (
 CREATE TABLE IF NOT EXISTS presupuestos_generados (
     id TEXT PRIMARY KEY,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    revision INTEGER NOT NULL DEFAULT 1,
     cliente_nombre TEXT,
     tipo_obra TEXT,
     payload JSONB NOT NULL,
@@ -58,6 +60,12 @@ CREATE TABLE IF NOT EXISTS presupuestos_generados (
     coste_openrouter_usd NUMERIC(14,6)
 );
 CREATE INDEX IF NOT EXISTS idx_presupuestos_created ON presupuestos_generados (created_at DESC);
+"""
+
+# Migraciones idempotentes para instalaciones ya creadas con la versión 0.1.1.
+_MIGRATIONS = """
+ALTER TABLE presupuestos_generados ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE presupuestos_generados ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1;
 """
 
 
@@ -77,6 +85,7 @@ def _conn() -> Iterator[psycopg.Connection]:
 def init_db() -> None:
     with _conn() as conn:
         conn.execute(_DDL)
+        conn.execute(_MIGRATIONS)
         conn.commit()
 
 
@@ -219,6 +228,8 @@ def _row_presupuesto(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"],
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
+        "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
+        "revision": int(row.get("revision") or 1),
         "cliente_nombre": row.get("cliente_nombre"),
         "tipo_obra": row.get("tipo_obra"),
         "estado": row.get("estado"),
@@ -233,6 +244,44 @@ def _row_presupuesto(row: dict[str, Any]) -> dict[str, Any]:
 def get_presupuesto(presupuesto_id: str) -> dict[str, Any] | None:
     with _conn() as conn:
         row = conn.execute("SELECT * FROM presupuestos_generados WHERE id = %s", (presupuesto_id,)).fetchone()
+    return _row_presupuesto(row) if row else None
+
+
+def update_presupuesto(
+    *,
+    presupuesto_id: str,
+    cliente_nombre: str | None,
+    tipo_obra: str | None,
+    payload: dict[str, Any],
+    resultado: dict[str, Any],
+    archivo: str,
+    coste_openrouter_usd: float | None = None,
+) -> dict[str, Any] | None:
+    """Actualiza un presupuesto existente (completar) conservando id, estado y feedback."""
+    with _conn() as conn:
+        row = conn.execute(
+            """UPDATE presupuestos_generados
+               SET cliente_nombre = %s,
+                   tipo_obra = %s,
+                   payload = %s,
+                   resultado = %s,
+                   archivo = %s,
+                   coste_openrouter_usd = %s,
+                   updated_at = now(),
+                   revision = revision + 1
+               WHERE id = %s
+               RETURNING *""",
+            (
+                cliente_nombre,
+                tipo_obra,
+                Jsonb(payload),
+                Jsonb(resultado),
+                archivo,
+                coste_openrouter_usd,
+                presupuesto_id,
+            ),
+        ).fetchone()
+        conn.commit()
     return _row_presupuesto(row) if row else None
 
 

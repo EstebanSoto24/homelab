@@ -4,10 +4,11 @@ Microservicio FastAPI **ligero y determinista** (sin modelos de IA) que conviert
 
 1. Recibe el JSON validado de la extracción (cliente, estancias, partidas, medidas, calidades, dudas, avisos).
 2. Empareja cada partida con el **catálogo histórico de precios** de la empresa (PostgreSQL, base `presupuestos`).
-3. Calcula en código (Decimal): `cantidad × precio unitario`, capítulos, gastos generales, beneficio, IVA y total. **La IA nunca calcula precios**.
+3. Calcula en código (Decimal): `cantidad × precio unitario`, capítulos, gastos generales, beneficio, IVA y total. **La IA nunca calcula precios**. Solo en modo completar se acepta un `precio_unitario` si el usuario lo dicta explícitamente en el audio; se marca como precio manual provisional y requiere revisión.
 4. Lo que no tiene precio en catálogo, cantidad o unidad compatible queda **pendiente de revisar** y fuera del total.
 5. Genera el `.xlsx` con `openpyxl` (fórmulas incluidas) y lo guarda para que n8n lo descargue y lo envíe por Telegram.
 6. Registra el presupuesto, su coste de IA y el feedback (`aprobado` / `editado` / `rechazado`).
+7. **Completar presupuesto existente**: un audio nuevo respondiendo al mensaje del presupuesto actualiza las partidas de ese mismo ID (revisión +1), recalcula con el catálogo actual y regenera el Excel sin crear otro presupuesto.
 
 ```
 apps/presupuestos/presupuesto-api/
@@ -43,7 +44,8 @@ Autenticación: `Authorization: Bearer <API_KEY>` en todo salvo `/` y `/health`.
 | GET | `/v1/catalogo/buscar?q=...&unidad=...&limit=10` | Búsqueda difusa (depuración/ajuste del matching) |
 | GET | `/v1/catalogo?limit=200` | Listado del catálogo |
 | POST | `/v1/presupuestos/generar` | JSON extraído → cálculo + Excel. Devuelve resultado + `archivo_url` |
-| GET | `/v1/presupuestos/{id}` | Registro guardado (payload, resultado, estado, feedback, coste) |
+| GET | `/v1/presupuestos/{id}` | Registro guardado (payload, resultado, estado, feedback, coste, revisión) |
+| POST | `/v1/presupuestos/{id}/completar` | Actualiza partidas de un presupuesto existente, recalcula y regenera su Excel (mismo ID, revisión+1) |
 | GET | `/v1/presupuestos/{id}/excel` | Descarga el `.xlsx` |
 | POST | `/v1/presupuestos/{id}/feedback` | `{"estado":"aprobado|editado|rechazado","comentario":"..."}` |
 
@@ -89,11 +91,41 @@ El parser es tolerante: `cantidad: "10,5"` o `confianza: 85` (se pasa a 0,85) se
 
 Respuesta (resumen): `presupuesto_id`, `fecha`, `cliente`, `capitulos`, `lineas` (con `estado`, `importe`, `coincidencia`, `motivos`, `requiere_revision`), `lineas_pendientes`, `resumen` (totales), `dudas`, `avisos`, `archivo_url`, `estado: "borrador"`.
 
+### Completar un presupuesto existente
+
+Endpoint para actualizar un presupuesto ya generado con datos nuevos (normalmente extraídos de un audio que responde al mensaje del Excel/resumen en Telegram):
+
+```bash
+curl -sS -X POST "http://presupuesto-api.presupuestos.svc.cluster.local:8000/v1/presupuestos/PRES-20261222-CBE192/completar" \
+  -H "Authorization: Bearer $PRESUPUESTO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "actualizaciones": [
+      {"numero": 3, "cantidad": 6.5, "medicion": "2,4 x 2,7 = 6,48 m2", "confianza": 0.9,
+       "explicacion": "El empresario dicta la altura de alicatado."}
+    ],
+    "partidas_nuevas": [],
+    "dudas_resueltas": [1, 2],
+    "dudas_nuevas": [],
+    "avisos_nuevos": [],
+    "resumen_actualizacion": "Añadida la superficie de alicatado.",
+    "meta": {"transcripcion_job_id": "abc123", "modelo": "deepseek/deepseek-v4.1-flash-1214",
+             "coste_openrouter_usd": 0.0018, "chat_id": 1442499263}
+  }'
+```
+
+- `actualizaciones[].numero` es el número de línea existente (`1..N`). Los campos en `null` u omitidos **no cambian**; los informados se aplican sobre la partida previa (`descripcion`, `capitulo`, `unidad`, `cantidad`, `precio_unitario`, `medicion`, `calidad_material`, `notas`, `quien_lo_pide`, `confianza`).
+- `partidas_nuevas` añade trabajos que no estaban en la lista (se numeran a continuación de las existentes).
+- `dudas_resueltas` son índices 1-based de la lista de dudas actual; se eliminan y se añaden `dudas_nuevas`. `avisos_nuevos` se añade sin duplicar.
+- Si se informa `precio_unitario` (precio dictado explícitamente en el audio), la línea se calcula como **provisional** (`requiere_revision=true`, fila amarilla y entrada en *Pendiente de revisar*) usando ese precio manual en lugar del catálogo. Si no hay cantidad, queda `sin_cantidad`.
+- Se recalcula todo con el catálogo actual, se regeneran las 3 hojas y se conserva el **mismo ID**; la columna `revision` sube y queda un historial en `meta.completaciones` (también visible en la hoja *Datos extraídos*). El coste OpenRouter se acumula.
+- Respuesta: igual que `/generar` (`lineas`, `resumen`, `lineas_pendientes`, `archivo_url`, `estado`) más `revision` y `actualizacion` (nº de actualizaciones aplicadas, partidas nuevas, dudas resueltas y resumen).
+
 ### Estados de una línea
 
 | Estado | Significado | ¿Entra en el total? |
 |---|---|---|
-| `calculada` | Coincidencia en catálogo + cantidad > 0 + unidad compatible | Sí (si además `requiere_revision=true` por confianza baja/rol dudoso, entra de forma **provisional**, sombreada en amarillo) |
+| `calculada` | Coincidencia en catálogo + cantidad > 0 + unidad compatible, o precio manual explícito + cantidad | Sí (si además `requiere_revision=true` por confianza baja, rol dudoso o precio manual, entra de forma **provisional**, sombreada en amarillo) |
 | `sin_precio` | No hay coincidencia suficiente en el catálogo | No → hoja *Pendiente de revisar* |
 | `sin_cantidad` | Hay precio en catálogo pero falta cantidad/medición | No → hoja *Pendiente de revisar* |
 | `revisar_unidad` | Unidad indicada por la IA distinta a la del catálogo (p. ej. `m2` vs `ud`) | No → hoja *Pendiente de revisar* |
@@ -187,7 +219,7 @@ El servicio crea las tablas solas al arrancar (`CREATE TABLE IF NOT EXISTS`):
 
 - `catalogo_partidas`: `id`, `clave_norm` (única = descripción normalizada + unidad), `descripcion`, `descripcion_norm`, `unidad`, `capitulo`, `precio_unitario`, `precio_min`, `precio_max`, `num_apariciones`, `origen`, `created_at`, `updated_at`.
 - `importaciones_catalogo`: histórico de importaciones con detalle JSON.
-- `presupuestos_generados`: `id` (`PRES-AAAAMMDD-XXXXXX`), `created_at`, `cliente_nombre`, `tipo_obra`, `payload` JSONB, `resultado` JSONB, `archivo`, `estado`, `feedback`, `coste_openrouter_usd`.
+- `presupuestos_generados`: `id` (`PRES-AAAAMMDD-XXXXXX`), `created_at`, `updated_at`, `revision`, `cliente_nombre`, `tipo_obra`, `payload` JSONB, `resultado` JSONB, `archivo`, `estado`, `feedback`, `coste_openrouter_usd`. La migración de `updated_at`/`revision` es idempotente al arrancar (`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`).
 
 Creación del rol y la base (una vez, como en el runbook de Joplin):
 
@@ -221,7 +253,7 @@ cd ~/homelab-gitops
 bash apps/presupuestos/scripts/construir-y-cargar-imagenes.sh   # construye stt-api y presupuesto-api y las importa con sudo k3s ctr
 ```
 
-El Deployment usa `image: docker.io/library/presupuesto-api:0.1.0` con `imagePullPolicy: Never` (imagen local, nunca se descarga de Internet). Para importar el catálogo de Excel desde el Debian: `bash apps/presupuestos/presupuesto-api/scripts/importar-catalogo.sh <carpeta_o_ficheros...>`.
+El Deployment usa `image: docker.io/library/presupuesto-api:0.1.2` con `imagePullPolicy: Never` (imagen local, nunca se descarga de Internet). Para importar el catálogo de Excel desde el Debian: `bash apps/presupuestos/presupuesto-api/scripts/importar-catalogo.sh <carpeta_o_ficheros...>`.
 
 4. **Commit/push + ArgoCD**: aplica `clusters/homelab/presupuesto-api.yaml` y sincroniza la Application. Edita antes `EMPRESA_*` en `k8s/deployment.yaml` con los datos reales.
 5. **Comprobar**:
@@ -238,7 +270,7 @@ curl -s http://127.0.0.1:8001/health
 ```bash
 cd apps/presupuestos/presupuesto-api
 python -m pytest -q tests
-# 16 tests: normalización, parser de catálogo, matching, cálculo/totales y Excel
+# 27 tests: normalización, parser de catálogo, matching, cálculo/totales, Excel y completar presupuesto
 ```
 
 ## Solución de problemas
@@ -251,3 +283,5 @@ python -m pytest -q tests
 | Una partida válida queda `revisar_unidad` | La IA puso una unidad distinta a la del catálogo; corrige la unidad en el catálogo/partida (o usa `unidad=null` si no aplica). |
 | `El archivo Excel ya no está disponible` | Se borró `/data/salidas/...`; el registro sigue en BD. Vuelve a generar. |
 | Error al importar un Excel | Mira `estadisticas.avisos` en la respuesta; el parser espera una fila de cabecera con Descripción + Precio (o Importe + Cantidad). |
+| `400 Número de partida inexistente` al completar | La IA devolvió un `numero` que no está en `1..N`; revisa el prompt/ejecución de n8n o corrige el JSON. |
+| Una partida sigue pendiente tras completar | No tiene coincidencia en catálogo ni precio manual dictado (o falta cantidad). Importa la partida en el catálogo o dicta un precio explícito por audio. |

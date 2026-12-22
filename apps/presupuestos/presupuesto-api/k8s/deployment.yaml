@@ -46,7 +46,7 @@ spec:
         - name: presupuesto-api
           # Imagen local: se construye en el Debian y se carga en containerd de k3s con
           # apps/presupuestos/scripts/construir-y-cargar-imagenes.sh (sin registro externo).
-          image: docker.io/library/presupuesto-api:0.1.1
+          image: docker.io/library/presupuesto-api:0.1.2
           imagePullPolicy: Never      # nunca intenta descargarla de Internet
           ports:
             - name: http

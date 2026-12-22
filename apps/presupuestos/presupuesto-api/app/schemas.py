@@ -36,6 +36,22 @@ def _to_str_list(value: Any) -> list[str]:
     return [str(value)]
 
 
+def _to_confianza(value: Any) -> float | None:
+    f = parse_number(value)
+    if f is None:
+        return None
+    if 1.0 < f <= 100.0:
+        f = f / 100.0
+    return max(0.0, min(1.0, f))
+
+
+def _to_precio(value: Any) -> float | None:
+    f = parse_number(value)
+    if f is None or f <= 0:
+        return None
+    return f
+
+
 class Cliente(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -57,6 +73,10 @@ class Partida(BaseModel):
     capitulo: str | None = None
     unidad: str | None = None
     cantidad: float | None = None
+    # Precio unitario indicado explícitamente por el usuario en el audio (solo modo completar).
+    # Nunca lo calcula la IA; si viene informado, presupuesto-api lo usa como precio manual
+    # provisional y marca la línea como "requiere_revision".
+    precio_unitario: float | None = None
     medicion: str | None = None
     calidad_material: str | None = None
     notas: str | None = None
@@ -83,15 +103,15 @@ class Partida(BaseModel):
             return None
         return parse_number(v)
 
+    @field_validator("precio_unitario", mode="before")
+    @classmethod
+    def _precio_unitario(cls, v: Any) -> float | None:
+        return _to_precio(v)
+
     @field_validator("confianza", mode="before")
     @classmethod
     def _confianza(cls, v: Any) -> float | None:
-        f = parse_number(v)
-        if f is None:
-            return None
-        if 1.0 < f <= 100.0:
-            f = f / 100.0
-        return max(0.0, min(1.0, f))
+        return _to_confianza(v)
 
 
 class PresupuestoExtraido(BaseModel):
@@ -184,6 +204,108 @@ class GenerarPresupuestoRequest(BaseModel):
     presupuesto: PresupuestoExtraido
     opciones: OpcionesGeneracion = Field(default_factory=OpcionesGeneracion)
     meta: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("opciones", mode="before")
+    @classmethod
+    def _opciones(cls, v: Any) -> Any:
+        return {} if v is None else v
+
+    @field_validator("meta", mode="before")
+    @classmethod
+    def _meta(cls, v: Any) -> dict[str, Any]:
+        return v if isinstance(v, dict) else {}
+
+
+class ActualizacionPartida(BaseModel):
+    """Cambios que aporta un audio nuevo sobre una partida existente.
+
+    Los campos en `None` significan "no cambiar": la API conserva el valor previo.
+    El nombre del campo `numero` es el número de línea del presupuesto existente (1..N).
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    numero: int = Field(ge=1)
+    descripcion: str | None = None
+    capitulo: str | None = None
+    unidad: str | None = None
+    cantidad: float | None = None
+    precio_unitario: float | None = None
+    medicion: str | None = None
+    calidad_material: str | None = None
+    notas: str | None = None
+    quien_lo_pide: str | None = None
+    confianza: float | None = None
+    explicacion: str | None = None
+
+    @field_validator("descripcion", "capitulo", "unidad", "medicion", "calidad_material",
+                     "notas", "quien_lo_pide", "explicacion", mode="before")
+    @classmethod
+    def _str_fields(cls, v: Any) -> str | None:
+        return _to_str_or_none(v)
+
+    @field_validator("cantidad", mode="before")
+    @classmethod
+    def _cantidad(cls, v: Any) -> float | None:
+        if v is None:
+            return None
+        return parse_number(v)
+
+    @field_validator("precio_unitario", mode="before")
+    @classmethod
+    def _precio_unitario(cls, v: Any) -> float | None:
+        return _to_precio(v)
+
+    @field_validator("confianza", mode="before")
+    @classmethod
+    def _confianza(cls, v: Any) -> float | None:
+        return _to_confianza(v)
+
+
+class CompletarPresupuestoRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    actualizaciones: list[ActualizacionPartida] = Field(default_factory=list)
+    partidas_nuevas: list[Partida] = Field(default_factory=list)
+    dudas_resueltas: list[int] = Field(default_factory=list)
+    dudas_nuevas: list[str] = Field(default_factory=list)
+    avisos_nuevos: list[str] = Field(default_factory=list)
+    resumen_actualizacion: str | None = None
+    opciones: OpcionesGeneracion = Field(default_factory=OpcionesGeneracion)
+    meta: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("actualizaciones", "partidas_nuevas", mode="before")
+    @classmethod
+    def _lists_partidas(cls, v: Any) -> Any:
+        if v is None:
+            return []
+        if isinstance(v, dict):
+            return [v]
+        return v
+
+    @field_validator("dudas_resueltas", mode="before")
+    @classmethod
+    def _dudas_resueltas(cls, v: Any) -> list[int]:
+        if v is None:
+            return []
+        if not isinstance(v, (list, tuple, set)):
+            v = [v]
+        out: list[int] = []
+        for item in v:
+            n = parse_number(item)
+            if n is not None and float(n).is_integer() and n >= 1:
+                out.append(int(n))
+        return out
+
+    @field_validator("dudas_nuevas", "avisos_nuevos", mode="before")
+    @classmethod
+    def _list_fields(cls, v: Any) -> list[str]:
+        return _to_str_list(v)
+
+    @field_validator("resumen_actualizacion", mode="before")
+    @classmethod
+    def _resumen(cls, v: Any) -> str | None:
+        return _to_str_or_none(v)
 
     @field_validator("opciones", mode="before")
     @classmethod

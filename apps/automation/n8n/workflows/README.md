@@ -2,6 +2,8 @@
 
 `presupuestos-telegram.json` es la copia versionada del workflow **«Presupuestos por voz (Telegram → STT → DeepSeek → Excel)»**. Incluye notas adhesivas (sticky notes) dentro del propio lienzo explicando cada bloque, la configuración y el mantenimiento.
 
+El flujo soporta dos modos: **nuevo** (audio normal → presupuesto nuevo) y **completar** (audio respondiendo al Excel o al resumen de un presupuesto, extrayendo el ID `PRES-...` de `reply_to_message` → `GET /v1/presupuestos/{id}` → IA con las partidas actuales → `POST /v1/presupuestos/{id}/completar` → reenvía el mismo presupuesto actualizado).
+
 - La guía completa de uso está en [`../../../presupuestos/README.md`](../../../presupuestos/README.md).
 - El workflow se importa **inactivo**; se activa en la UI de n8n cuando las credenciales están configuradas.
 - Credenciales que usa (se importan aparte; edita las que llevan «(EDITAR)»):

@@ -42,6 +42,7 @@ def _linea_base(numero: int, partida: dict[str, Any], capitulo: str) -> dict[str
         "unidad": None,
         "cantidad": None,
         "precio_unitario": None,
+        "precio_manual": False,
         "importe": None,
         "estado": "sin_precio",
         "requiere_revision": True,
@@ -87,6 +88,9 @@ def calcular_presupuesto(
         cantidad = parse_number(partida.get("cantidad"))
         if cantidad is not None and cantidad <= 0:
             cantidad = None
+        precio_manual = parse_number(partida.get("precio_unitario"))
+        if precio_manual is not None and precio_manual <= 0:
+            precio_manual = None
 
         match, best_score = mejor_coincidencia(descripcion, unidad_pidada, catalogo_prep, umbral)
 
@@ -103,7 +107,31 @@ def calcular_presupuesto(
                 "capitulo": match.get("capitulo"),
                 "score": round(float(match.get("score", best_score)), 3),
             }
-            unidad_cat = norm_unit(match.get("unidad")) if match.get("unidad") else None
+        unidad_cat = norm_unit(match.get("unidad")) if match and match.get("unidad") else None
+
+        if precio_manual is not None:
+            # Precio indicado explícitamente por el usuario en un audio de "completar":
+            # no lo calcula la IA; se usa como precio provisional y se marca para revisión.
+            linea["precio_unitario"] = round(precio_manual, 2)
+            linea["precio_manual"] = True
+            linea["unidad"] = unidad_pidada or unidad_cat
+            if cantidad is None:
+                linea["estado"] = "sin_cantidad"
+                linea["cantidad"] = None
+                motivos.append(
+                    f"Precio manual indicado ({round(precio_manual, 2)} €), pero falta la cantidad/medición."
+                )
+            else:
+                linea["estado"] = "calculada"
+                linea["cantidad"] = round(cantidad, 3)
+                importe = money(_dec(round(cantidad, 3)) * _dec(round(precio_manual, 4)))
+                linea["importe"] = float(importe)
+                linea["requiere_revision"] = True
+                motivos.append(
+                    f"Precio unitario indicado manualmente en el audio ({round(precio_manual, 2)} €); "
+                    "verificar antes de enviar al cliente."
+                )
+        elif match is not None:
             unidad_final = unidad_pidada or unidad_cat
             linea["unidad"] = unidad_final
             precio = float(match.get("precio_unitario") or 0.0)

@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 SERVICE_NAME = "presupuesto-api"
-SERVICE_VERSION = "0.1.1"
+SERVICE_VERSION = "0.1.2"
 
 
 def _env_float(name: str, default: float) -> float:

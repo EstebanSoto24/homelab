@@ -18,6 +18,7 @@ Telegram → Cloudflare → Traefik → n8n (ns n8n)
    ├─ POST stt-api.stt.svc.cluster.local:8000/v1/jobs  → polling hasta done
    ├─ POST https://openrouter.ai/api/v1/chat/completions (deepseek/deepseek-v4.1-flash-1214, JSON Schema)
    ├─ POST presupuesto-api.presupuestos.svc.cluster.local:8000/v1/presupuestos/generar
+   │    (o POST /v1/presupuestos/{id}/completar si el audio responde a un presupuesto)
    └─ Telegram: envía el .xlsx + resumen (totales, pendientes, dudas, coste IA)
 ```
 
@@ -69,7 +70,7 @@ Guarda `STT_API_KEY` y `PRESUPUESTO_API_KEY`: son los que llevan las credenciale
 
 ### 3. Imágenes locales (sin registro externo)
 
-Las imágenes se construyen en el propio Debian con Docker rootless y se cargan directamente en el containerd de k3s; **no se suben a ningún registro**. Los Deployment usan `imagePullPolicy: Never` y las etiquetas locales `docker.io/library/stt-api:0.1.0` y `docker.io/library/presupuesto-api:0.1.0`.
+Las imágenes se construyen en el propio Debian con Docker rootless y se cargan directamente en el containerd de k3s; **no se suben a ningún registro**. Los Deployment usan `imagePullPolicy: Never` y las etiquetas locales `docker.io/library/stt-api:0.1.0` y `docker.io/library/presupuesto-api:0.1.2`.
 
 ```bash
 cd ~/homelab-gitops
@@ -79,7 +80,7 @@ bash apps/presupuestos/scripts/construir-y-cargar-imagenes.sh
 
 - El script construye ambas imágenes (`~/bin/docker build`), las exporta con `docker save` a `/tmp` y las importa en containerd con `sudo k3s ctr -n k8s.io images import`. No se conecta a ningún registro.
 - La primera build de `stt-api` descarga ~2 GB (PyTorch CPU, WhisperX, ffmpeg) y tarda varios minutos (~1,1 GB de imagen final); la de `presupuesto-api` es rápida (~260 MB).
-- Para actualizar código: `TAG=0.1.1 bash apps/presupuestos/scripts/construir-y-cargar-imagenes.sh`, cambia `image:` en los dos `k8s/deployment.yaml` a `docker.io/library/...:0.1.1`, commit/push y sincroniza en ArgoCD. Si olvidas cargar la imagen antes de sincronizar, los pods quedan en `ErrImageNeverPull` (no intentan descargar nada de Internet).
+- Para actualizar código: `TAG=0.1.2 bash apps/presupuestos/scripts/construir-y-cargar-imagenes.sh`, cambia `image:` en los `k8s/deployment.yaml` a `docker.io/library/...:0.1.2`, commit/push y sincroniza en ArgoCD. Si olvidas cargar la imagen antes de sincronizar, los pods quedan en `ErrImageNeverPull` (no intentan descargar nada de Internet).
 - Si algún día quieres usar un registro (GHCR, Docker Hub...), cambia `image:` y `imagePullPolicy` a `IfNotPresent`/`Always` y añade `imagePullSecrets` si es privado.
 
 ### 4. Datos de la empresa en presupuesto-api
@@ -187,7 +188,13 @@ En la UI de n8n:
      - **Datos extraídos**: partidas tal cual las extrajo la IA + modelo y coste de IA del presupuesto.
    - Un **mensaje resumen** con totales, partidas pendientes, dudas y coste OpenRouter de esa llamada.
 4. El empresario revisa el Excel, confirma medidas/dudas con el cliente y completa/corrige las partidas pendientes. El borrador **no se envía al cliente** por el sistema: solo llega al chat que mandó el audio.
-5. Opcional: registrar el resultado para futuras mejoras:
+5. **Completar un presupuesto existente por audio**: responde en Telegram al mensaje del **Excel** o del **resumen** (contiene el ID `PRES-AAAAMMDD-XXXXXX`) con una nota de voz indicando solo lo que falte o haya que corregir:
+   - medidas/cantidades («la demolición de alicatado son 12,5 metros»), unidades («el punto de luz es una unidad»), calidades, notas o quién lo pide;
+   - partidas nuevas que no estaban en la lista;
+   - precios explícitos si quieres incluir una partida que no está en catálogo («la mampara de cristal cuesta 450 euros»). Se usan como **precio manual provisional** (amarillo, pendiente de revisar), nunca los inventa la IA;
+   - respuestas a las dudas existentes.
+   El flujo detecta el ID en el mensaje respondido, transcribe el audio, envía el presupuesto actual + la transcripción a la IA y llama a `POST /v1/presupuestos/{id}/completar`. Se actualizan las partidas existentes por número, se añaden las nuevas, se recalcula con el catálogo actual y se reenvía **el mismo presupuesto** (mismo ID, revisión+1) con su Excel y resumen de cambios. Si respondes a un mensaje sin ID o el presupuesto no existe, el bot avisa y no crea nada.
+6. Opcional: registrar el resultado para futuras mejoras:
    ```bash
    curl -sS -X POST "$PRESUPUESTO_URL/v1/presupuestos/<id>/feedback" \
      -H "Authorization: Bearer $PRESUPUESTO_API_KEY" -H "Content-Type: application/json" \
@@ -208,8 +215,8 @@ En la UI de n8n:
 Todo está en el workflow de n8n:
 
 - **Modelo, endpoints, diarización, % de cálculo, usuarios autorizados, máx. intentos**: nodo Code **«Configuracion y filtro»** → objeto `CFG`. (Ver nota «⚙️ Configuración del flujo».)
-- **Prompt y JSON Schema**: nodo Code **«Preparar analisis IA»** (`SYSTEM_PROMPT`, `SCHEMA`, `provider`, `reasoning`, `max_tokens`).
-- **Textos de los mensajes de Telegram**: nodos «Enviar ayuda», «Aviso transcripcion», «Notificar error ...» y «Preparar envio».
+- **Prompt y JSON Schema**: nodo Code **«Preparar analisis IA»** (dos modos: `nuevo` para crear y `completar` para actualizar un presupuesto existente; edita los `SYSTEM_PROMPT`/`SCHEMA` y `provider`, `reasoning`, `max_tokens`).
+- **Textos de los mensajes de Telegram**: nodos «Enviar ayuda», «Aviso transcripcion», «Notificar error ...» y «Preparar envio» (incluye títulos distintos para presupuesto nuevo vs actualizado).
 - **Diarización**: para conversación empresario+cliente usa `diarizar: 'true'`, `min_speakers: 2`, `max_speakers: 3` (o 2/2 si solo hablan dos). Para una nota de una sola persona, `diarizar: 'false'` (evita que pyannote invente un segundo hablante).
 - **Modelo ASR** (Whisper): `MODEL_NAME`, `ASR_BEAM_SIZE`, `OMP_NUM_THREADS`... en `apps/presupuestos/stt-api/k8s/deployment.yaml`.
 - **Datos de empresa, IVA/GG/beneficio por defecto, umbral de matching**: env del Deployment de `presupuesto-api`.
@@ -272,6 +279,7 @@ Igual para `presupuesto-api` / `presupuesto-secrets` / credencial `Presupuesto A
 
 ## Limitaciones conocidas y siguientes pasos
 
+- **Completar presupuesto**: funciona respondiendo al mensaje del Excel/resumen (el ID se extrae de `reply_to_message`), no hace falta dictar el ID. Las partidas sin catálogo ni precio explícito seguirán pendientes; para calcularlas automáticamente hay que importarlas al catálogo o dictar su precio.
 - **Plantilla Excel de la empresa**: ya se usa la plantilla real `PlantillaPresupuestoEGS.xlsx` (hoja `TOTAL CDS` con logo, capítulos, partidas, subtotales y total con fórmulas) y se añaden las hojas `Pendiente de revisar` y `Datos extraídos`. La plantilla está en `presupuesto-api/app/plantillas/` (también se puede sobrescribir en `/data/plantilla/`). El total de la hoja de la empresa es sin IVA (`(+IVA)`, como el original); el resumen de Telegram muestra el IVA y el total con IVA.
 - **Lista de precios real**: el catálogo ya se puede importar desde los Excel históricos de la empresa (formato Presto/CYPE). El matching es heurístico por palabras clave; las partidas sin coincidencia suficiente quedan en «Pendiente de revisar» para que las revises.
 - **Matching**: heurística de texto (sin embeddings). Se puede mejorar con `pgvector` (ya disponible en PostgreSQL) cuando el catálogo sea grande.

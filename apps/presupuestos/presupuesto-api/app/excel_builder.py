@@ -379,8 +379,8 @@ def _hoja_pendientes(ws, resultado: dict[str, Any]) -> None:
     ws.row_dimensions[2].height = 28
 
     row = 4
-    headers = ["Nº", "Capítulo", "Descripción", "Unidad", "Cantidad", "Precio catálogo", "Estado",
-               "Motivos / qué falta", "Coincidencia en catálogo"]
+    headers = ["Nº", "Capítulo", "Descripción", "Unidad", "Cantidad", "Precio unitario", "Estado",
+               "Motivos / qué falta", "Coincidencia / origen del precio"]
     for i, h in enumerate(headers, start=1):
         _cell(ws, row, i, h, font=Font(name="Calibri", size=10, bold=True, color=BLANCO),
               fill=FILL_HEADER, align=ALIGN_CENTER, border=_BORDER)
@@ -404,6 +404,9 @@ def _hoja_pendientes(ws, resultado: dict[str, Any]) -> None:
         match_txt = "—"
         if match:
             match_txt = f"{match.get('descripcion')} ({match.get('score')})"
+        if linea.get("precio_manual"):
+            manual_txt = "Precio unitario indicado manualmente en el audio"
+            match_txt = f"{manual_txt}\n· Catálogo: {match_txt}" if match else manual_txt
         motivos = "\n".join(f"• {m}" for m in (linea.get("motivos") or [])) or "—"
 
         fill = FILL_PENDING if estado != "calculada" else FILL_WARN
@@ -510,9 +513,11 @@ def _hoja_datos(ws, resultado: dict[str, Any]) -> None:
     meta = resultado.get("meta") or {}
     meta_rows = [
         ("Presupuesto ID", resultado.get("presupuesto_id")),
+        ("Revisión", meta.get("revision", resultado.get("revision", 1))),
         ("Fecha de generación", resultado.get("fecha")),
+        ("Última actualización", meta.get("fecha_ultima_actualizacion")),
         ("Modelo IA", meta.get("modelo")),
-        ("Coste OpenRouter (USD)", meta.get("coste_openrouter_usd")),
+        ("Coste OpenRouter acumulado (USD)", meta.get("coste_openrouter_usd")),
         ("Job de transcripción (stt-api)", meta.get("transcripcion_job_id")),
         ("Duración del audio (s)", meta.get("duracion_audio_s")),
         ("Umbral de coincidencia", (resultado.get("opciones") or {}).get("match_threshold")),
@@ -526,6 +531,24 @@ def _hoja_datos(ws, resultado: dict[str, Any]) -> None:
         _merge(ws, row, 3, row, 10, resultado["resumen_ia"], font=FONT_BASE, align=ALIGN_LEFT_TOP, border=_BORDER)
         ws.row_dimensions[row].height = max(17, 13.5 * math.ceil(len(resultado["resumen_ia"]) / 150) + 4)
         row += 1
+
+    completaciones = meta.get("completaciones") or []
+    if completaciones:
+        row += 2
+        _section(ws, row, 10, "HISTORIAL DE ACTUALIZACIONES (audio de «completar presupuesto»)")
+        row += 1
+        for ev in completaciones:
+            rev = ev.get("revision", "—")
+            fecha = ev.get("fecha") or "—"
+            resumen = ev.get("resumen") or "Sin resumen"
+            detalle = (
+                f"Rev. {rev} · {fecha} · {ev.get('actualizaciones_aplicadas', 0)} actualizaciones · "
+                f"{ev.get('partidas_nuevas', 0)} partidas nuevas · "
+                f"{ev.get('dudas_nuevas', 0)} dudas nuevas — {resumen}"
+            )
+            _merge(ws, row, 1, row, 10, detalle, font=FONT_BASE, align=ALIGN_LEFT_TOP, border=_BORDER)
+            ws.row_dimensions[row].height = max(17, 13.5 * math.ceil(len(str(detalle)) / 150) + 4)
+            row += 1
 
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.page_setup.fitToWidth = 1

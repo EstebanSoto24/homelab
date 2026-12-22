@@ -7,11 +7,13 @@ Endpoints (todos con Authorization: Bearer <API_KEY> salvo / y /health):
   GET  /v1/catalogo                     (listado)
   POST /v1/presupuestos/generar         (JSON extraído por la IA -> cálculo + Excel)
   GET  /v1/presupuestos/{id}            (registro guardado)
+  POST /v1/presupuestos/{id}/completar  (actualiza partidas de un presupuesto existente)
   GET  /v1/presupuestos/{id}/excel      (descarga del .xlsx)
   POST /v1/presupuestos/{id}/feedback   (aprobado / editado / rechazado)
 """
 from __future__ import annotations
 
+import copy
 import logging
 import secrets
 import uuid
@@ -26,10 +28,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from . import db
 from .calc import calcular_presupuesto
 from .catalog import parse_catalogo_excel
+from .complete import aplicar_completado
 from .config import get_settings
 from .excel_builder import construir_excel
 from .matching import buscar_candidatos, preparar_catalogo
-from .schemas import FeedbackRequest, GenerarPresupuestoRequest
+from .schemas import CompletarPresupuestoRequest, FeedbackRequest, GenerarPresupuestoRequest
 
 logging.basicConfig(
     level=logging.INFO,
@@ -99,8 +102,8 @@ def root() -> dict[str, Any]:
         "description": "Catálogo histórico + cálculo determinista + Excel de presupuestos.",
         "endpoints": [
             "/health", "/v1/catalogo/importar", "/v1/catalogo/buscar", "/v1/catalogo",
-            "/v1/presupuestos/generar", "/v1/presupuestos/{id}", "/v1/presupuestos/{id}/excel",
-            "/v1/presupuestos/{id}/feedback", "docs: /docs",
+            "/v1/presupuestos/generar", "/v1/presupuestos/{id}", "/v1/presupuestos/{id}/completar",
+            "/v1/presupuestos/{id}/excel", "/v1/presupuestos/{id}/feedback", "docs: /docs",
         ],
     }
 
@@ -252,6 +255,8 @@ def generar_presupuesto(req: GenerarPresupuestoRequest) -> dict[str, Any]:
     meta: dict[str, Any] = dict(req.meta or {})
     meta.setdefault("modelo", meta.get("modelo"))
     meta["servicio"] = {"nombre": s.service_name, "version": s.version}
+    meta["revision"] = 1
+    meta["fecha_ultima_actualizacion"] = None
 
     catalogo = _db_call(db.fetch_catalogo)
     resultado = calcular_presupuesto(
@@ -263,6 +268,7 @@ def generar_presupuesto(req: GenerarPresupuestoRequest) -> dict[str, Any]:
         meta=meta,
     )
     resultado["opciones"]["match_threshold"] = s.match_threshold
+    resultado["revision"] = 1
 
     archivo_path = s.salidas_dir / f"{presupuesto_id}.xlsx"
     try:
@@ -320,6 +326,8 @@ def obtener_presupuesto(presupuesto_id: str) -> dict[str, Any]:
     return {
         "id": row["id"],
         "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+        "revision": row["revision"],
         "estado": row["estado"],
         "feedback": row["feedback"],
         "coste_openrouter_usd": row["coste_openrouter_usd"],
@@ -327,6 +335,231 @@ def obtener_presupuesto(presupuesto_id: str) -> dict[str, Any]:
         "payload": row["payload"],
         "resultado": row["resultado"],
     }
+
+
+@app.post("/v1/presupuestos/{presupuesto_id}/completar", dependencies=[Depends(require_api_key)])
+def completar_presupuesto(presupuesto_id: str, req: CompletarPresupuestoRequest) -> dict[str, Any]:
+    """Completa/actualiza un presupuesto existente a partir de un audio nuevo.
+
+    La IA devuelve actualizaciones numeradas sobre las partidas existentes, partidas
+    nuevas opcionales y cambios en dudas/avisos. Se recalcula todo con el catálogo
+    actual y se regenera el mismo Excel conservando el ID del presupuesto.
+    """
+    s = get_settings()
+    row = _db_call(db.get_presupuesto, presupuesto_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Presupuesto no encontrado")
+
+    payload_prev = row.get("payload") or {}
+    resultado_prev = row.get("resultado") or {}
+    extraido_prev = payload_prev.get("presupuesto") or {}
+    if not extraido_prev:
+        raise HTTPException(status_code=409, detail="El presupuesto guardado no contiene datos extraídos")
+
+    try:
+        extraido, cambios = aplicar_completado(
+            extraido_prev,
+            actualizaciones=[u.model_dump() for u in req.actualizaciones],
+            partidas_nuevas=[p.model_dump() for p in req.partidas_nuevas],
+            dudas_resueltas=req.dudas_resueltas,
+            dudas_nuevas=req.dudas_nuevas,
+            avisos_nuevos=req.avisos_nuevos,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    ahora = datetime.now(timezone.utc)
+    fecha_presupuesto = ahora
+    if row.get("created_at"):
+        try:
+            fecha_presupuesto = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
+            if fecha_presupuesto.tzinfo is None:
+                fecha_presupuesto = fecha_presupuesto.replace(tzinfo=timezone.utc)
+        except ValueError:
+            fecha_presupuesto = ahora
+
+    # Opciones: conservar las del presupuesto original y aplicar overrides no nulos
+    res_opts = dict(resultado_prev.get("opciones") or {})
+    iva_pct = res_opts.get("iva_pct", s.iva_pct)
+    gg_pct = res_opts.get("gastos_generales_pct", s.gastos_generales_pct)
+    benef_pct = res_opts.get("beneficio_pct", s.beneficio_pct)
+    match_threshold = res_opts.get("match_threshold", s.match_threshold)
+    empresa = dict(res_opts.get("empresa") or {})
+    if not empresa:
+        empresa = {
+            "nombre": s.empresa_nombre,
+            "cif": s.empresa_cif,
+            "direccion": s.empresa_direccion,
+            "poblacion": s.empresa_poblacion,
+            "telefono": s.empresa_telefono,
+            "email": s.empresa_email,
+            "web": s.empresa_web,
+        }
+    notas = res_opts.get("notas")
+    op_req = req.opciones
+    if op_req.iva_pct is not None:
+        iva_pct = op_req.iva_pct
+    if op_req.gastos_generales_pct is not None:
+        gg_pct = op_req.gastos_generales_pct
+    if op_req.beneficio_pct is not None:
+        benef_pct = op_req.beneficio_pct
+    if op_req.empresa is not None:
+        for k, v in op_req.empresa.model_dump().items():
+            if v not in (None, ""):
+                empresa[k] = v
+    if op_req.notas is not None:
+        notas = op_req.notas
+    iva_pct = float(iva_pct)
+    gg_pct = float(gg_pct)
+    benef_pct = float(benef_pct)
+
+    opciones_calc = {
+        "iva_pct": iva_pct,
+        "gastos_generales_pct": gg_pct,
+        "beneficio_pct": benef_pct,
+        "match_threshold": match_threshold,
+        "empresa": empresa,
+        "notas": notas,
+    }
+
+    # Meta / revisión / coste acumulado
+    meta: dict[str, Any] = copy.deepcopy(payload_prev.get("meta") or {})
+    meta_in = dict(req.meta or {})
+    revision_previa = int(row.get("revision") or meta.get("revision") or 1)
+    nueva_revision = revision_previa + 1
+    coste_prev = row.get("coste_openrouter_usd")
+    coste_nuevo_raw = meta_in.get("coste_openrouter_usd")
+    try:
+        coste_nuevo = float(coste_nuevo_raw) if coste_nuevo_raw is not None else None
+    except (TypeError, ValueError):
+        coste_nuevo = None
+    if coste_nuevo is not None:
+        coste_total = round(float(coste_prev or 0.0) + coste_nuevo, 6)
+    else:
+        coste_total = float(coste_prev) if coste_prev is not None else None
+    if coste_total is not None:
+        meta["coste_openrouter_usd"] = coste_total
+    if coste_nuevo is not None:
+        meta["coste_ultima_actualizacion_usd"] = coste_nuevo
+    meta["revision"] = nueva_revision
+    meta["fecha_ultima_actualizacion"] = ahora.isoformat()
+    if meta_in.get("modelo"):
+        meta["modelo"] = meta_in.get("modelo")
+    if meta_in.get("chat_id") is not None and "chat_id" not in meta:
+        meta["chat_id"] = meta_in.get("chat_id")
+    meta["servicio"] = {"nombre": s.service_name, "version": s.version}
+
+    evento = {
+        "fecha": ahora.isoformat(),
+        "revision": nueva_revision,
+        "transcripcion_job_id": meta_in.get("transcripcion_job_id"),
+        "modelo": meta_in.get("modelo"),
+        "proveedor_openrouter": meta_in.get("proveedor_openrouter"),
+        "coste_openrouter_usd": coste_nuevo,
+        "actualizaciones_aplicadas": cambios["actualizaciones_aplicadas"],
+        "partidas_nuevas": cambios["partidas_nuevas_anadidas"],
+        "dudas_resueltas": cambios["dudas_resueltas"],
+        "dudas_nuevas": cambios["dudas_nuevas"],
+        "avisos_nuevos": cambios["avisos_nuevos"],
+        "resumen": req.resumen_actualizacion,
+        "cambios": cambios["cambios"],
+    }
+    completaciones = list(meta.get("completaciones") or [])
+    completaciones.append(evento)
+    meta["completaciones"] = completaciones
+
+    catalogo = _db_call(db.fetch_catalogo)
+    resultado = calcular_presupuesto(
+        extraido,
+        catalogo,
+        opciones_calc,
+        presupuesto_id=presupuesto_id,
+        fecha=fecha_presupuesto,
+        meta=meta,
+    )
+    resultado["opciones"]["match_threshold"] = match_threshold
+    resultado["revision"] = nueva_revision
+    resultado["actualizacion"] = {
+        "fecha": ahora.isoformat(),
+        "revision": nueva_revision,
+        "actualizaciones_aplicadas": cambios["actualizaciones_aplicadas"],
+        "partidas_nuevas": cambios["partidas_nuevas_anadidas"],
+        "dudas_resueltas": cambios["dudas_resueltas"],
+        "dudas_nuevas": cambios["dudas_nuevas"],
+        "avisos_nuevos": cambios["avisos_nuevos"],
+        "resumen": req.resumen_actualizacion,
+    }
+
+    archivo_path = Path(row.get("archivo") or (s.salidas_dir / f"{presupuesto_id}.xlsx"))
+    if not archivo_path.is_absolute():
+        archivo_path = s.salidas_dir / archivo_path.name
+    archivo_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = archivo_path.with_name(f".{archivo_path.stem}.{uuid.uuid4().hex[:8]}.tmp.xlsx")
+    bak_path = archivo_path.with_name(archivo_path.name + ".bak")
+    try:
+        construir_excel(resultado, tmp_path)
+    except Exception as exc:
+        logger.exception("Error regenerando el Excel del presupuesto %s", presupuesto_id)
+        tmp_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail=f"No se pudo regenerar el Excel: {type(exc).__name__}: {exc}") from exc
+
+    payload_nuevo = {
+        "presupuesto": extraido,
+        "opciones": {
+            "iva_pct": iva_pct,
+            "gastos_generales_pct": gg_pct,
+            "beneficio_pct": benef_pct,
+            "empresa": empresa,
+            "notas": notas,
+        },
+        "meta": meta,
+    }
+    resultado_guardado = copy.deepcopy(resultado)
+
+    try:
+        if archivo_path.exists():
+            archivo_path.replace(bak_path)
+        tmp_path.replace(archivo_path)
+        actualizado = _db_call(
+            db.update_presupuesto,
+            presupuesto_id=presupuesto_id,
+            cliente_nombre=(extraido.get("cliente") or {}).get("nombre"),
+            tipo_obra=extraido.get("tipo_obra"),
+            payload=payload_nuevo,
+            resultado=resultado_guardado,
+            archivo=str(archivo_path),
+            coste_openrouter_usd=coste_total,
+        )
+        if actualizado is None:
+            raise HTTPException(status_code=404, detail="Presupuesto no encontrado")
+    except Exception:
+        try:
+            archivo_path.unlink(missing_ok=True)
+            if bak_path.exists():
+                bak_path.replace(archivo_path)
+        except Exception:
+            logger.exception("No se pudo restaurar el Excel anterior de %s", presupuesto_id)
+        tmp_path.unlink(missing_ok=True)
+        raise
+    else:
+        bak_path.unlink(missing_ok=True)
+
+    resultado["archivo_url"] = f"/v1/presupuestos/{presupuesto_id}/excel"
+    resultado["estado"] = actualizado.get("estado") or row.get("estado")
+    resultado["revision"] = actualizado.get("revision") or nueva_revision
+    logger.info(
+        "Presupuesto %s actualizado (rev. %s): %s actualizaciones, %s partidas nuevas; "
+        "%s partidas (%s calculadas, %s pendientes), total %s €",
+        presupuesto_id,
+        resultado["revision"],
+        cambios["actualizaciones_aplicadas"],
+        cambios["partidas_nuevas_anadidas"],
+        resultado["resumen"]["partidas_total"],
+        resultado["resumen"]["partidas_calculadas"],
+        resultado["resumen"]["partidas_pendientes"],
+        resultado["resumen"]["total"],
+    )
+    return resultado
 
 
 @app.get("/v1/presupuestos/{presupuesto_id}/excel", dependencies=[Depends(require_api_key)])
