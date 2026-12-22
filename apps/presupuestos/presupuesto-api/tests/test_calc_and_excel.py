@@ -125,26 +125,38 @@ def test_excel_generado(tmp_path):
     assert out.is_file() and out.stat().st_size > 5000
 
     wb = load_workbook(out, data_only=False)
-    assert wb.sheetnames == ["Presupuesto", "Pendiente de revisar", "Datos extraídos"]
-    ws = wb["Presupuesto"]
+    assert wb.sheetnames == ["TOTAL CDS", "Pendiente de revisar", "Datos extraídos"]
+    ws = wb["TOTAL CDS"]
 
     values = [c.value for row in ws.iter_rows() for c in row if c.value is not None]
     flat = "\n".join(str(v) for v in values)
-    assert "PRESUPUESTO Nº PRES-20261221-ABC123" in flat
+    assert "Presupuesto N.º: PRES-20261221-ABC123" in flat
+    assert "21/12/2026" in flat
     assert "María López" in flat
     assert "Construcciones Ejemplo S.L." in flat
     assert "DEMOLICIONES" in flat
     assert "TOTAL PRESUPUESTO" in flat
-    assert "Pendiente de revisar" in flat
 
-    # Buscar la fórmula del subtotal y del total
+    # Cabecera de la plantilla de la empresa y logo incrustado
+    assert "CIF/NIF: B12345678" in str(ws["A2"].value)
+    assert "REFORMA INTEGRAL" in str(ws["D5"].value)  # título de la obra en D5
+    from zipfile import ZipFile
+
+    with ZipFile(out) as zf:
+        assert any(n.startswith("xl/media/") for n in zf.namelist())
+
+    # Fórmulas de partida, subtotales por capítulo y total
     formulas = [str(c.value) for row in ws.iter_rows() for c in row if isinstance(c.value, str) and c.value.startswith("=")]
-    assert any("SUM(" in f for f in formulas)
-    assert any("TOTAL" not in f and "ROUND(" in f for f in formulas)
-    # La celda del TOTAL debe ser una fórmula que sume base + IVA
-    total_cell = next(c for row in ws.iter_rows() for c in row if c.value == "TOTAL PRESUPUESTO")
-    total_formula = ws.cell(row=total_cell.row, column=6).value
+    assert any(f.startswith("=ROUND(E") and "*F" in f for f in formulas)
+    assert any("SUM(G" in f for f in formulas)
+    total_cell = next(c for row in ws.iter_rows() for c in row if isinstance(c.value, str) and c.value.startswith("TOTAL PRESUPUESTO"))
+    total_formula = ws.cell(row=total_cell.row, column=7).value
     assert isinstance(total_formula, str) and total_formula.startswith("=ROUND(")
+    assert ws.cell(row=total_cell.row, column=8).value == "(+IVA)"
+
+    # Solo las partidas calculadas van a la hoja de la empresa; las pendientes van a su hoja
+    assert "Instalación de aerotermia" not in flat
+    assert "No están incluidas" in flat or "NO están incluidas" in flat
 
     ws_pend = wb["Pendiente de revisar"]
     pend_txt = "\n".join(str(c.value) for row in ws_pend.iter_rows() for c in row if c.value is not None)
@@ -166,4 +178,18 @@ def test_presupuesto_vacio_no_falla(tmp_path):
     construir_excel(res, out)
     assert out.is_file()
     wb = load_workbook(out)
-    assert wb.sheetnames[0] == "Presupuesto"
+    assert wb.sheetnames[0] == "TOTAL CDS"
+    ws = wb["TOTAL CDS"]
+    flat = "\n".join(str(c.value) for row in ws.iter_rows() for c in row if c.value is not None)
+    assert "No hay partidas con precio en catálogo" in flat
+
+
+def test_excel_fallback_interno_sin_plantilla(tmp_path, monkeypatch):
+    import app.excel_builder as eb
+
+    monkeypatch.setattr(eb, "_ruta_recurso", lambda nombre: None)
+    res = _calcular()
+    out = tmp_path / "respaldo.xlsx"
+    eb.construir_excel(res, out)
+    wb = load_workbook(out)
+    assert wb.sheetnames == ["Presupuesto", "Pendiente de revisar", "Datos extraídos"]

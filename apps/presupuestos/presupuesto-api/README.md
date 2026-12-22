@@ -115,13 +115,17 @@ Por defecto `IVA_PCT=21`, `GG_PCT=0`, `BENEFICIO_PCT=0` (configúralos en el Dep
 
 ## Excel generado
 
-- **Hoja «Presupuesto»**: cabecera de empresa, nº y fecha, datos de cliente/obra, tabla por capítulos (Nº, Descripción, Unidad, Cantidad, Precio unit., Importe) e importe con **fórmula** `=ROUND(D*E,2)`; totales con fórmulas (`SUM`, `ROUND`) y `fullCalcOnLoad` para que Excel/LibreOffice recalcule al abrir. Filas provisionales en amarillo. Condiciones y notas.
+El libro usa como hoja principal la **plantilla real de la empresa** (`app/plantillas/PlantillaPresupuestoEGS.xlsx`, copiada en la imagen) y añade dos hojas internas de revisión:
+
+- **Hoja «TOTAL CDS» (plantilla de la empresa)**: logo, cabecera de empresa/cliente, título de obra, capítulos (`E1`, `E2`...), partidas (código, `Partida`, unidad, resumen, cantidad, precio, importe con fórmula `=ROUND(E*F,2)`), subtotales por capítulo en `H` (`=ROUND(SUM(G...),2)`) y `TOTAL PRESUPUESTO` (`(+IVA)`), con los bloques legales de la plantilla. Solo incluye partidas calculadas; las provisionales (confianza baja o rol dudoso) van sombreadas en amarillo. Si hay partidas pendientes se añade un aviso antes de los textos legales.
 - **Hoja «Pendiente de revisar»**: partidas fuera del total o provisionales con estado, motivos, coincidencia encontrada y su score; lista numerada de **dudas** para el cliente/empresario y **avisos** de la IA/transcripción.
 - **Hoja «Datos extraídos»**: partidas tal como las extrajo la IA (medición, calidad, quién lo pide, confianza, notas) + metadatos (modelo, coste OpenRouter, job de transcripción).
 
-La cabecera de empresa se configura con variables de entorno en `k8s/deployment.yaml`: `EMPRESA_NOMBRE`, `EMPRESA_CIF`, `EMPRESA_DIRECCION`, `EMPRESA_TELEFONO`, `EMPRESA_EMAIL`, `EMPRESA_WEB`. Edítalas con los datos reales y sincroniza en ArgoCD.
+El total de la hoja de la empresa es la suma de capítulos (**sin IVA**, como la plantilla original, que indica `(+IVA)`); el IVA y los porcentajes opcionales de gastos generales/beneficio se calculan en el resumen de la API y se muestran en el mensaje de Telegram. Si `GG_PCT` o `BENEFICIO_PCT` son mayores que 0, se añaden filas antes del total.
 
-> Nota: de momento el Excel se genera con un diseño corporativo propio (no con la plantilla .xlsx exacta de la empresa). Cuando se defina la plantilla real, se sustituye únicamente `app/excel_builder.py` manteniendo el resto del contrato.
+La plantilla se puede sobrescribir sin reconstruir la imagen dejando otra copia en `/data/plantilla/PlantillaPresupuestoEGS.xlsx` (PVC `presupuesto-data`); si no existe o falla, se usa el diseño interno de respaldo (3 hojas propias).
+
+La cabecera de empresa se configura con variables de entorno en `k8s/deployment.yaml`: `EMPRESA_NOMBRE`, `EMPRESA_CIF`, `EMPRESA_DIRECCION`, `EMPRESA_POBLACION`, `EMPRESA_TELEFONO`, `EMPRESA_EMAIL`, `EMPRESA_WEB`. Edítalas con los datos reales y sincroniza en ArgoCD.
 
 ## Catálogo: importar presupuestos históricos
 
@@ -135,10 +139,11 @@ curl -sS -X POST "http://presupuesto-api.presupuestos.svc.cluster.local:8000/v1/
 
 Cómo interpreta el Excel (`app/catalog.py`):
 
-- Busca en cada hoja (primeras 80 filas) una fila de cabecera con **Descripción/Concepto/Partida/Trabajo/Material/Unidad de obra** y además **Precio** (Precio unitario, P.U., Precio ud...) o bien **Importe + Cantidad** (en ese caso deriva `precio = importe / cantidad`).
+- **Formato Presto/CYPE de la empresa** (columnas `Código | nat | Ud. | Resumen | CanPres | PrPres | ImpPres | TotPres`): detecta las filas `Capítulo` y `Partida`, toma el nombre de la partida de `Resumen` (o de la primera frase de la descripción larga si `Resumen` está vacío), la unidad de `Ud.`, el precio de `PrPres` y deriva `precio = ImpPres / CanPres` si hiciera falta. Ignora las descripciones largas, los subtotales de capítulo (`E1`, `E2`... en `TotPres`), `TOTAL PRESUPUESTO`, `ESPECIFICACIONES` y `Excluido en el presupuesto`. Tolera que la cabecera `nat` venga escrita como `tan`.
+- **Formato genérico**: busca en cada hoja (primeras 80 filas) una fila de cabecera con **Descripción/Concepto/Partida/Trabajo/Material/Unidad de obra** y además **Precio** (Precio unitario, P.U., Precio ud...) o bien **Importe + Cantidad** (en ese caso deriva `precio = importe / cantidad`).
 - Columnas opcionales: **Unidad/Ud/Uds**, **Cantidad/Medición**, **Capítulo**.
 - Las filas con texto sin ningún número se toman como **título de capítulo** y se asignan como `capitulo` a las partidas siguientes (si no hay columna Capítulo).
-- Ignora filas resumen (`TOTAL`, `SUBTOTAL`, `IVA`, `BASE IMPONIBLE`...).
+- Ignora filas resumen (`TOTAL`, `SUBTOTAL`, `IVA`, `BASE IMPONIBLE`...) y las partidas con precio 0 o vacío (se cuentan en `omitidas`).
 - Normaliza unidades (`M²`, `Metros cuadrados` → `m2`; `uds` → `ud`; `ml`, `m3`, `kg`, `h`, `global`...) y números en formato español (`1.234,56 €`, `12,5 m2`) o inglés.
 - Agrupa por `descripción normalizada + unidad`; el **último precio importado manda** y guarda `precio_min`, `precio_max` y `num_apariciones`. Las importaciones se registran en `importaciones_catalogo`.
 
@@ -173,7 +178,7 @@ kubectl -n postgre-vyr exec deploy/postgres -- psql -U postgres -d presupuestos 
 | `GG_PCT` | `0` | Gastos generales (%) sobre subtotal |
 | `BENEFICIO_PCT` | `0` | Beneficio industrial (%) sobre subtotal + GG |
 | `MATCH_THRESHOLD` | `0.50` | Umbral 0..1 del emparejamiento con catálogo |
-| `EMPRESA_NOMBRE`, `EMPRESA_CIF`, `EMPRESA_DIRECCION`, `EMPRESA_TELEFONO`, `EMPRESA_EMAIL`, `EMPRESA_WEB` | `Empresa de Construcciones` / vacíos | Cabecera del Excel |
+| `EMPRESA_NOMBRE`, `EMPRESA_CIF`, `EMPRESA_DIRECCION`, `EMPRESA_POBLACION`, `EMPRESA_TELEFONO`, `EMPRESA_EMAIL`, `EMPRESA_WEB` | `Empresa de Construcciones` / vacíos | Cabecera del Excel |
 | `MAX_IMPORT_MB` | `20` | Tamaño máximo por Excel importado |
 
 ## Base de datos (PostgreSQL central `postgre-vyr`, base `presupuestos`)

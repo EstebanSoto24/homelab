@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 SERVICE_NAME = "presupuesto-api"
-SERVICE_VERSION = "0.1.0"
+SERVICE_VERSION = "0.1.1"
 
 
 def _env_float(name: str, default: float) -> float:
@@ -35,6 +35,7 @@ class Settings:
     empresa_nombre: str = "Empresa de Construcciones"
     empresa_cif: str = ""
     empresa_direccion: str = ""
+    empresa_poblacion: str = ""
     empresa_telefono: str = ""
     empresa_email: str = ""
     empresa_web: str = ""
@@ -70,6 +71,7 @@ def _build_settings() -> Settings:
         empresa_nombre=os.getenv("EMPRESA_NOMBRE", "Empresa de Construcciones"),
         empresa_cif=os.getenv("EMPRESA_CIF", ""),
         empresa_direccion=os.getenv("EMPRESA_DIRECCION", ""),
+        empresa_poblacion=os.getenv("EMPRESA_POBLACION", ""),
         empresa_telefono=os.getenv("EMPRESA_TELEFONO", ""),
         empresa_email=os.getenv("EMPRESA_EMAIL", ""),
         empresa_web=os.getenv("EMPRESA_WEB", ""),

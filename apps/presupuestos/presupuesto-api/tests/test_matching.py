@@ -53,3 +53,30 @@ def test_buscar_candidatos_ordenados():
     assert res[0]["id"] == 4
     assert res[0]["score"] >= res[-1]["score"]
     assert all(not k.startswith("_") for k in res[0])
+
+
+CATALOGO_EGS = [
+    {"id": 10, "descripcion": "DEMOLICIÓN", "unidad": "m3", "precio_unitario": 134.0, "capitulo": "ACTUACIONES PREVIAS"},
+    {"id": 11, "descripcion": "ALICATADOS", "unidad": "m2", "precio_unitario": 29.34, "capitulo": "REVESTIMIENTOS"},
+    {"id": 12, "descripcion": "SOLERÍA", "unidad": "m2", "precio_unitario": 33.54, "capitulo": "REVESTIMIENTOS"},
+    {"id": 13, "descripcion": "PINTURA", "unidad": "m2", "precio_unitario": 6.2, "capitulo": "REVESTIMIENTOS"},
+    {"id": 14, "descripcion": "PUNTO LUZ SENCILLO", "unidad": "ud", "precio_unitario": 28.55, "capitulo": "INSTALACIONES ELÉCTRICAS"},
+]
+
+
+def test_matching_catalogo_egs_nombres_cortos():
+    cat = preparar_catalogo(CATALOGO_EGS)
+
+    m, s = mejor_coincidencia("Alicatado de paredes con azulejo 30x60 cm", "m2", cat, 0.5)
+    assert m and m["id"] == 11 and s >= 0.8
+    # "Solado" (de la IA) debe casar con "SOLERÍA" (nombre del catálogo)
+    m, s = mejor_coincidencia("Solado de gres porcelánico 60x60 cm", "m2", cat, 0.5)
+    assert m and m["id"] == 12 and s >= 0.8
+    m, s = mejor_coincidencia("Pintura plástica lisa en paredes y techos", "m2", cat, 0.5)
+    assert m and m["id"] == 13
+
+    # El núcleo manda: una demolición de alicatado no debe casar con ALICATADOS
+    m, s = mejor_coincidencia("Demolición de alicatado existente en paredes", "m2", cat, 0.5)
+    assert m is None or m["id"] == 10  # DEMOLICIÓN (y con unidad m2 quedaría revisar_unidad)
+    m, s = mejor_coincidencia("Punto de agua fría y caliente para lavabo", "ud", cat, 0.5)
+    assert m is None  # no debe casar con PUNTO LUZ SENCILLO

@@ -1,23 +1,36 @@
 """Generación del Excel del presupuesto con openpyxl.
 
 Hojas:
-  1. "Presupuesto"          -> documento para el cliente (capítulos, partidas, totales con fórmulas)
-  2. "Pendiente de revisar" -> partidas sin precio/cantidad/unidad, avisos de confianza, dudas y avisos IA
-  3. "Datos extraídos"      -> trazabilidad: datos de la extracción IA y metadatos (modelo, coste, job STT)
+  1. Plantilla de la empresa ("TOTAL CDS") -> documento para el cliente con el
+     formato real de Instalaciones y Obras EGS (logo, cabecera, capítulos,
+     partidas, subtotales por capítulo y total con fórmulas).
+  2. "Pendiente de revisar" -> partidas sin precio/cantidad/unidad, avisos de
+     confianza, dudas y avisos IA.
+  3. "Datos extraídos"      -> trazabilidad: extracción IA y metadatos.
 
-El Excel se genera siempre desde cero con el diseño corporativo configurable por
-variables de entorno (EMPRESA_NOMBRE, EMPRESA_CIF, ...). Para usar una plantilla
-propia de la empresa en el futuro, se sustituye únicamente este módulo.
+La hoja principal se genera rellenando `app/plantillas/PlantillaPresupuestoEGS.xlsx`
+(se puede sobrescribir con una copia en /data/plantilla/). Si la plantilla no
+estuviera disponible, se usa el diseño interno de respaldo (3 hojas).
 """
 from __future__ import annotations
 
+import logging
 import math
+import re
+from copy import copy
 from pathlib import Path
 from typing import Any
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+
+from .normalize import norm_text
+
+logger = logging.getLogger(__name__)
+
+PLANTILLA_NOMBRE = "PlantillaPresupuestoEGS.xlsx"
+PLANTILLAS_DIR = Path(__file__).resolve().parent / "plantillas"
 
 # ---------------------------------------------------------------------------
 # Paleta y estilos
@@ -134,6 +147,7 @@ def _empresa_datos(resultado: dict[str, Any]) -> dict[str, str]:
         "nombre": str(e.get("nombre") or "Empresa de Construcciones"),
         "cif": str(e.get("cif") or ""),
         "direccion": str(e.get("direccion") or ""),
+        "poblacion": str(e.get("poblacion") or ""),
         "telefono": str(e.get("telefono") or ""),
         "email": str(e.get("email") or ""),
         "web": str(e.get("web") or ""),
@@ -520,13 +534,396 @@ def _hoja_datos(ws, resultado: dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# API pública
+# Plantilla real de la empresa (Instalaciones y Obras EGS — "TOTAL CDS")
 # ---------------------------------------------------------------------------
-def construir_excel(resultado: dict[str, Any], output_path: str | Path) -> Path:
-    """Genera el libro .xlsx del presupuesto y lo guarda en output_path."""
-    output = Path(output_path)
-    output.parent.mkdir(parents=True, exist_ok=True)
+def _ruta_recurso(nombre: str) -> Path | None:
+    """Busca un recurso de plantilla en /data/plantilla (si existe) o en el paquete."""
+    try:
+        from .config import get_settings
 
+        personalizada = get_settings().plantilla_dir / nombre
+        if personalizada.is_file():
+            return personalizada
+    except Exception:
+        pass
+    empaquetada = PLANTILLAS_DIR / nombre
+    return empaquetada if empaquetada.is_file() else None
+
+
+def _estilos_fila(ws, fila: int, ncols: int = 8) -> list[Any]:
+    return [copy(ws.cell(row=fila, column=c)._style) for c in range(1, ncols + 1)]
+
+
+def _aplicar_estilos(ws, fila: int, estilos: list[Any]) -> None:
+    for col, estilo in enumerate(estilos, start=1):
+        ws.cell(row=fila, column=col)._style = copy(estilo)
+
+
+def _leer_prototipos_plantilla(ws) -> dict[str, Any]:
+    """Localiza las filas-tipo de la plantilla Presto (capítulo, partida, subtotal,
+    total y textos legales) para reutilizar sus estilos y alturas."""
+    protos: dict[str, Any] = {"footers": []}
+    for r in range(5, ws.max_row + 1):
+        b = norm_text(ws.cell(row=r, column=2).value)
+        d_raw = ws.cell(row=r, column=4).value
+        c_raw = ws.cell(row=r, column=3).value
+        d = norm_text(d_raw)
+        c = norm_text(c_raw)
+        a_raw = ws.cell(row=r, column=1).value
+        a = norm_text(a_raw)
+
+        if "chapter" not in protos and b == "capitulo":
+            protos["chapter"] = _estilos_fila(ws, r)
+            protos["chapter_height"] = ws.row_dimensions[r].height or 14.25
+        elif "item" not in protos and b == "partida":
+            protos["item"] = _estilos_fila(ws, r)
+            protos["desc"] = _estilos_fila(ws, r + 1)
+        elif "subtotal" not in protos and (
+            (re.fullmatch(r"e\d+", d) or re.fullmatch(r"e\d+", c))
+            and isinstance(ws.cell(row=r, column=8).value, str)
+            and str(ws.cell(row=r, column=8).value).startswith("=")
+        ):
+            protos["subtotal"] = _estilos_fila(ws, r)
+            protos["subtotal_height"] = ws.row_dimensions[r].height or 16.5
+        elif "total" not in protos and d.startswith("total presupuesto"):
+            protos["total"] = _estilos_fila(ws, r)
+            protos["total_height"] = ws.row_dimensions[r].height or 15.0
+
+        if a.startswith("especificaciones"):
+            protos["footers"].append({
+                "texto": str(a_raw),
+                "estilo": copy(ws.cell(row=r, column=1)._style),
+                "alto": ws.row_dimensions[r].height,
+            })
+        elif a.startswith("excluido en el presupuesto"):
+            protos["footers"].append({
+                "texto": str(a_raw),
+                "estilo": copy(ws.cell(row=r, column=1)._style),
+                "alto": ws.row_dimensions[r].height,
+            })
+
+    faltan = [k for k in ("chapter", "item", "desc", "subtotal", "total") if k not in protos]
+    if faltan:
+        raise ValueError(f"La plantilla no tiene la estructura Presto esperada (faltan: {faltan})")
+    return protos
+
+
+def _bloque_empresa(empresa: dict[str, str]) -> str:
+    lineas = [empresa["nombre"]]
+    for clave in ("direccion", "poblacion"):
+        if empresa.get(clave):
+            lineas.append(empresa[clave])
+    contacto = []
+    if empresa.get("telefono"):
+        contacto.append(f"Telf.: {empresa['telefono']}")
+    if empresa.get("email"):
+        contacto.append(f"@: {empresa['email']}")
+    if empresa.get("web"):
+        contacto.append(empresa["web"])
+    if empresa.get("cif"):
+        contacto.append(f"CIF/NIF: {empresa['cif']}")
+    return "\n".join(lineas + contacto)
+
+
+def _bloque_cliente(resultado: dict[str, Any]) -> str:
+    cliente = resultado.get("cliente") or {}
+    nombre = str(cliente.get("nombre") or "").strip()
+    lineas = [f"CLIENTE:{(' ' + nombre) if nombre else ''}"]
+    direccion = str(cliente.get("direccion_obra") or "").strip()
+    poblacion = str(cliente.get("poblacion") or resultado.get("ubicacion") or "").strip()
+    telefono = str(cliente.get("telefono") or "").strip()
+    if direccion:
+        lineas.append(direccion)
+    if poblacion:
+        lineas.append(poblacion)
+    if telefono:
+        lineas.append(f"Telf.: {telefono}")
+    return "\n".join(lineas)
+
+
+def _titulo_obra(resultado: dict[str, Any]) -> str:
+    descripcion = str(resultado.get("descripcion_obra") or "").strip()
+    if descripcion:
+        return descripcion.upper()[:160]
+    estancias = [str(e).strip() for e in (resultado.get("estancias") or []) if str(e).strip()]
+    if estancias:
+        return ", ".join(estancias).upper()[:160]
+    tipo = str(resultado.get("tipo_obra") or "").strip().replace("_", " ")
+    return tipo.upper()[:160]
+
+
+def _alto_lineas(texto: str, caracteres_por_linea: int, minimo: float = 15.0) -> float:
+    if not texto:
+        return minimo
+    lineas = sum(max(1, math.ceil(len(t) / caracteres_por_linea)) for t in texto.splitlines()) or 1
+    return max(minimo, 12.0 * lineas + 3.0)
+
+
+def _fusionar_fila(ws, fila: int, col_ini: int, col_fin: int) -> None:
+    try:
+        ws.merge_cells(start_row=fila, start_column=col_ini, end_row=fila, end_column=col_fin)
+    except Exception:
+        pass
+
+
+def _rellenar_hoja_plantilla(ws, resultado: dict[str, Any]) -> None:
+    protos = _leer_prototipos_plantilla(ws)
+
+    # El logo incrustado en la plantilla se conserva al cargar/guardar con openpyxl
+    # (requiere Pillow instalado, está en requirements.txt).
+
+    # --- Cabecera (filas 1-5 de la plantilla) ---
+    empresa = _empresa_datos(resultado)
+    ws["E1"] = (
+        f"FECHA:   {resultado.get('fecha_corta', '')}"
+        f"                                Presupuesto N.º: {resultado.get('presupuesto_id', '')}"
+    )
+    ws["A2"] = _bloque_empresa(empresa)
+    ws["E2"] = _bloque_cliente(resultado)
+    titulo = _titulo_obra(resultado)
+    ws["D5"] = titulo
+    if titulo:
+        ws.row_dimensions[5].height = _alto_lineas(titulo, 45)
+
+    # --- Limpiar el cuerpo de ejemplo de la plantilla (filas 6 en adelante) ---
+    for rng in list(ws.merged_cells.ranges):
+        if rng.min_row >= 6:
+            ws.unmerge_cells(str(rng))
+    max_row = ws.max_row
+    if max_row >= 6:
+        ws.delete_rows(6, max_row - 5)
+    for r in [r for r in list(ws.row_dimensions.keys()) if r >= 6]:
+        del ws.row_dimensions[r]
+
+    ncols = 8
+    row = 6
+    lineas = resultado.get("lineas") or []
+    lineas_por_num = {l["numero"]: l for l in lineas}
+    subtotal_rows: list[int] = []
+    hay_provisionales = False
+    cap_idx = 0
+
+    for capitulo in resultado.get("capitulos") or []:
+        lineas_cap = [
+            lineas_por_num[n]
+            for n in (capitulo.get("lineas") or [])
+            if n in lineas_por_num
+        ]
+        calculables = [l for l in lineas_cap if l.get("estado") == "calculada"]
+        if not calculables:
+            continue
+        cap_idx += 1
+
+        # Fila de capítulo
+        _aplicar_estilos(ws, row, protos["chapter"])
+        ws.cell(row=row, column=1, value=f"E{cap_idx}")
+        ws.cell(row=row, column=2, value="Capítulo")
+        ws.cell(row=row, column=3, value=None)
+        ws.cell(row=row, column=4, value=str(capitulo.get("nombre") or "Sin capítulo").upper())
+        ws.row_dimensions[row].height = protos.get("chapter_height", 14.25)
+        row += 1
+        primera_fila = row
+
+        for item_idx, linea in enumerate(calculables, start=1):
+            item_row = row
+            desc_row = row + 1
+
+            descripcion = str(linea.get("descripcion") or "").strip()
+            desc_corta = descripcion.upper() if descripcion else "(SIN DESCRIPCIÓN)"
+            cantidad = _num(linea.get("cantidad"))
+            precio = _num(linea.get("precio_unitario"))
+            cantidad = cantidad if cantidad is not None else 0.0
+            precio = precio if precio is not None else 0.0
+            requiere = bool(linea.get("requiere_revision"))
+
+            # Fila de partida (principal)
+            _aplicar_estilos(ws, item_row, protos["item"])
+            ws.cell(row=item_row, column=1, value=f"{cap_idx}.{item_idx:02d}")
+            ws.cell(row=item_row, column=2, value="Partida")
+            ws.cell(row=item_row, column=3, value=linea.get("unidad") or "")
+            ws.cell(row=item_row, column=4, value=desc_corta)
+            ws.cell(row=item_row, column=5, value=cantidad)
+            ws.cell(row=item_row, column=6, value=precio)
+            ws.cell(row=item_row, column=7, value=f"=ROUND(E{item_row}*F{item_row},2)")
+            ws.cell(row=item_row, column=8, value=None)
+            ws.row_dimensions[item_row].height = _alto_lineas(desc_corta, 45)
+
+            # Fila de descripción / medición / observaciones
+            detalles: list[str] = []
+            if linea.get("medicion"):
+                detalles.append(f"Medición: {linea['medicion']}")
+            if linea.get("calidad_material"):
+                detalles.append(f"Calidad: {linea['calidad_material']}")
+            if linea.get("notas"):
+                detalles.append(f"Nota: {linea['notas']}")
+            if requiere:
+                motivos = [str(m).strip() for m in (linea.get("motivos") or []) if str(m).strip()]
+                if motivos:
+                    detalles.append("⚠ Revisar: " + "; ".join(motivos))
+            desc_larga = "\n".join(detalles)
+
+            _aplicar_estilos(ws, desc_row, protos["desc"])
+            ws.cell(row=desc_row, column=4, value=desc_larga or None)
+            if desc_larga:
+                ws.row_dimensions[desc_row].height = _alto_lineas(desc_larga, 55)
+            else:
+                ws.row_dimensions[desc_row].height = 6.0
+
+            if requiere:
+                hay_provisionales = True
+                fill_warn = PatternFill("solid", fgColor=AMARILLO)
+                for col in range(1, ncols + 1):
+                    ws.cell(row=item_row, column=col).fill = copy(fill_warn)
+                ws.cell(row=desc_row, column=4).fill = copy(fill_warn)
+
+            row += 2
+
+        ultima_fila = row - 2
+
+        # Subtotal del capítulo (columna H = TotPres, como en la plantilla)
+        _aplicar_estilos(ws, row, protos["subtotal"])
+        ws.cell(row=row, column=1, value=None)
+        ws.cell(row=row, column=2, value=None)
+        ws.cell(row=row, column=3, value=None)
+        ws.cell(row=row, column=4, value=f"E{cap_idx}")
+        ws.cell(row=row, column=5, value=None)
+        ws.cell(row=row, column=6, value=None)
+        ws.cell(row=row, column=7, value=None)
+        ws.cell(row=row, column=8, value=f"=ROUND(SUM(G{primera_fila}:G{ultima_fila}),2)")
+        ws.row_dimensions[row].height = protos.get("subtotal_height", 16.5)
+        subtotal_rows.append(row)
+        row += 1
+
+    if not subtotal_rows:
+        hoy = _hoja_estilo_aviso(ws, row)
+        ws.cell(row=row, column=1, value=(
+            "No hay partidas con precio en catálogo. Revisa la hoja «Pendiente de revisar» "
+            "para ver las partidas detectadas y completar el presupuesto."
+        ))
+        ws.cell(row=row, column=1).font = Font(name="Calibri", size=9, italic=True, color="595959")
+        ws.cell(row=row, column=1).alignment = ALIGN_LEFT
+        ws.row_dimensions[row].height = 24
+        _fusionar_fila(ws, row, 1, ncols)
+        row += 1
+
+    # --- Totales ---
+    if subtotal_rows:
+        row += 1  # una fila en blanco antes del total, como en la plantilla
+        primera_sub, ultima_sub = subtotal_rows[0], subtotal_rows[-1]
+        base_expr = f"SUM(H{primera_sub}:H{ultima_sub})"
+    else:
+        base_expr = "0"
+
+    opciones = resultado.get("opciones") or {}
+    resumen = resultado.get("resumen") or {}
+    gg_pct = float(opciones.get("gastos_generales_pct", resumen.get("gastos_generales_pct", 0.0)) or 0.0)
+    benef_pct = float(opciones.get("beneficio_pct", resumen.get("beneficio_pct", 0.0)) or 0.0)
+
+    def _fila_importe_extra(etiqueta: str, formula: str) -> int:
+        nonlocal row
+        _aplicar_estilos(ws, row, protos["total"])
+        _fusionar_fila(ws, row, 4, 6)
+        ws.cell(row=row, column=4, value=etiqueta)
+        ws.cell(row=row, column=7, value=formula)
+        ws.cell(row=row, column=8, value=None)
+        ws.row_dimensions[row].height = protos.get("total_height", 15.0)
+        r = row
+        row += 1
+        return r
+
+    gg_row = ben_row = None
+    if subtotal_rows and gg_pct > 0:
+        gg_row = _fila_importe_extra(
+            f"Gastos generales ({gg_pct:g} %)", f"=ROUND(({base_expr})*{gg_pct / 100:.4f},2)"
+        )
+    if subtotal_rows and benef_pct > 0:
+        base_previa = f"({base_expr})" + (f"+G{gg_row}" if gg_row else "")
+        ben_row = _fila_importe_extra(
+            f"Beneficio industrial ({benef_pct:g} %)", f"=ROUND(({base_previa})*{benef_pct / 100:.4f},2)"
+        )
+
+    if not subtotal_rows:
+        total_formula = "=0"
+    elif gg_row is None and ben_row is None:
+        total_formula = f"=SUM(H{primera_sub}:H{ultima_sub})"
+    else:
+        extras = "".join(f"+G{r}" for r in (gg_row, ben_row) if r is not None)
+        total_formula = f"=ROUND({base_expr}{extras},2)"
+
+    total_row = row
+    _aplicar_estilos(ws, total_row, protos["total"])
+    _fusionar_fila(ws, total_row, 4, 6)
+    ws.cell(row=total_row, column=4, value="TOTAL PRESUPUESTO.............................................................")
+    ws.cell(row=total_row, column=7, value=total_formula)
+    ws.cell(row=total_row, column=8, value="(+IVA)")
+    ws.row_dimensions[total_row].height = protos.get("total_height", 15.0)
+    row += 1
+
+    # --- Avisos para el revisor (no forman parte de la plantilla original) ---
+    pendientes = [l for l in lineas if l.get("estado") != "calculada"]
+    if pendientes:
+        _hoja_estilo_aviso(ws, row)
+        ws.cell(row=row, column=1, value=(
+            f"⚠ Hay {len(pendientes)} partida(s) pendiente(s) de revisar que NO están incluidas en este total. "
+            "Consulta la hoja «Pendiente de revisar»."
+        ))
+        ws.cell(row=row, column=1).font = Font(name="Calibri", size=8, bold=True, color="C55A11")
+        ws.cell(row=row, column=1).alignment = ALIGN_LEFT
+        ws.row_dimensions[row].height = 16.0
+        _fusionar_fila(ws, row, 1, ncols)
+        row += 1
+    if hay_provisionales:
+        _hoja_estilo_aviso(ws, row)
+        ws.cell(row=row, column=1, value=(
+            "Las filas sombreadas en amarillo están incluidas en el total de forma provisional "
+            "(confianza baja o rol dudoso). Revisa la hoja «Pendiente de revisar»."
+        ))
+        ws.cell(row=row, column=1).font = Font(name="Calibri", size=8, italic=True, color="7F6000")
+        ws.cell(row=row, column=1).alignment = ALIGN_LEFT
+        ws.cell(row=row, column=1).fill = PatternFill("solid", fgColor=AMARILLO)
+        ws.row_dimensions[row].height = 16.0
+        _fusionar_fila(ws, row, 1, ncols)
+        row += 1
+
+    # --- Bloques legales de la plantilla (ESPECIFICACIONES / Excluido...) ---
+    row += 2
+    for footer in protos["footers"]:
+        for col in range(1, ncols + 1):
+            ws.cell(row=row, column=col)._style = copy(footer["estilo"])
+        ws.cell(row=row, column=1, value=footer["texto"])
+        _fusionar_fila(ws, row, 1, ncols)
+        if footer.get("alto"):
+            ws.row_dimensions[row].height = footer["alto"]
+        row += 1
+
+
+def _hoja_estilo_aviso(ws, fila: int) -> None:
+    """Prepara una fila nueva para un aviso (sin restos de estilos previos)."""
+    for col in range(1, 9):
+        ws.cell(row=fila, column=col).value = None
+
+
+def _construir_excel_con_plantilla(resultado: dict[str, Any], output: Path, plantilla: Path) -> Path:
+    wb = load_workbook(str(plantilla))
+    ws = wb[wb.sheetnames[0]]
+    _rellenar_hoja_plantilla(ws, resultado)
+    _hoja_pendientes(wb.create_sheet("Pendiente de revisar"), resultado)
+    _hoja_datos(wb.create_sheet("Datos extraídos"), resultado)
+
+    try:
+        wb.calculation.fullCalcOnLoad = True
+    except Exception:
+        pass
+    wb.properties.creator = "presupuesto-api"
+    wb.properties.title = f"Presupuesto {resultado.get('presupuesto_id', '')}"
+    wb.properties.subject = "Presupuesto de obra"
+    wb.active = 0
+    wb.save(str(output))
+    return output
+
+
+def _construir_excel_interno(resultado: dict[str, Any], output: Path) -> Path:
+    """Diseño interno de respaldo (3 hojas propias) si no hay plantilla."""
     wb = Workbook()
     ws1 = wb.active
     ws1.title = "Presupuesto"
@@ -545,3 +942,25 @@ def construir_excel(resultado: dict[str, Any], output_path: str | Path) -> Path:
     wb.active = 0
     wb.save(str(output))
     return output
+
+
+# ---------------------------------------------------------------------------
+# API pública
+# ---------------------------------------------------------------------------
+def construir_excel(resultado: dict[str, Any], output_path: str | Path) -> Path:
+    """Genera el libro .xlsx del presupuesto y lo guarda en output_path.
+
+    Usa la plantilla corporativa (PlantillaPresupuestoEGS.xlsx) como hoja
+    principal y añade las hojas de revisión y trazabilidad. Si la plantilla no
+    está disponible o no se puede procesar, recurre al diseño interno.
+    """
+    output = Path(output_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+
+    plantilla = _ruta_recurso(PLANTILLA_NOMBRE)
+    if plantilla is not None:
+        try:
+            return _construir_excel_con_plantilla(resultado, output, plantilla)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("No se pudo generar el Excel con la plantilla %s: %s", plantilla, exc)
+    return _construir_excel_interno(resultado, output)

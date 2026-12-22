@@ -46,7 +46,7 @@ spec:
         - name: presupuesto-api
           # Imagen local: se construye en el Debian y se carga en containerd de k3s con
           # apps/presupuestos/scripts/construir-y-cargar-imagenes.sh (sin registro externo).
-          image: docker.io/library/presupuesto-api:0.1.0
+          image: docker.io/library/presupuesto-api:0.1.1
           imagePullPolicy: Never      # nunca intenta descargarla de Internet
           ports:
             - name: http
@@ -68,17 +68,19 @@ spec:
                 secretKeyRef:
                   name: presupuesto-secrets
                   key: api-key
-            # --- Cabecera del presupuesto (EDITA estos valores con los datos reales de la empresa) ---
+            # --- Cabecera del presupuesto (datos reales de Instalaciones y Obras EGS) ---
             - name: EMPRESA_NOMBRE
-              value: "Empresa de Construcciones"
+              value: "INSTALACIONES Y OBRAS EGS"
             - name: EMPRESA_CIF
-              value: ""
+              value: "J11968609"
             - name: EMPRESA_DIRECCION
-              value: ""
+              value: "C/ FUENTE DEL RIO, 28"
+            - name: EMPRESA_POBLACION
+              value: "ARCOS DE LA FRONTERA (CÁDIZ)"
             - name: EMPRESA_TELEFONO
-              value: ""
+              value: "692 195 460 - 633 741 629"
             - name: EMPRESA_EMAIL
-              value: ""
+              value: "suministrosegs@gmail.com"
             - name: EMPRESA_WEB
               value: ""
             # --- Cálculo (se pueden sobreescribir por petición con "opciones") ---

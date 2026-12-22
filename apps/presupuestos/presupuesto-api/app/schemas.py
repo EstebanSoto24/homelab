@@ -140,6 +140,7 @@ class Empresa(BaseModel):
     nombre: str | None = None
     cif: str | None = None
     direccion: str | None = None
+    poblacion: str | None = None
     telefono: str | None = None
     email: str | None = None
     web: str | None = None

@@ -230,6 +230,7 @@ def generar_presupuesto(req: GenerarPresupuestoRequest) -> dict[str, Any]:
         "nombre": s.empresa_nombre,
         "cif": s.empresa_cif,
         "direccion": s.empresa_direccion,
+        "poblacion": s.empresa_poblacion,
         "telefono": s.empresa_telefono,
         "email": s.empresa_email,
         "web": s.empresa_web,

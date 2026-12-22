@@ -84,10 +84,10 @@ bash apps/presupuestos/scripts/construir-y-cargar-imagenes.sh
 
 ### 4. Datos de la empresa en presupuesto-api
 
-Edita `apps/presupuestos/presupuesto-api/k8s/deployment.yaml` y pon los datos reales en:
+Ya están configurados en `apps/presupuestos/presupuesto-api/k8s/deployment.yaml` con los datos de **INSTALACIONES Y OBRAS EGS** (nombre, CIF/NIF, dirección, población, teléfono, email) extraídos de la plantilla corporativa. Si cambian, edita:
 
 ```
-EMPRESA_NOMBRE, EMPRESA_CIF, EMPRESA_DIRECCION, EMPRESA_TELEFONO, EMPRESA_EMAIL, EMPRESA_WEB
+EMPRESA_NOMBRE, EMPRESA_CIF, EMPRESA_DIRECCION, EMPRESA_POBLACION, EMPRESA_TELEFONO, EMPRESA_EMAIL, EMPRESA_WEB
 ```
 
 Opcionalmente ajusta `IVA_PCT` (21), `GG_PCT` (0), `BENEFICIO_PCT` (0) y `MATCH_THRESHOLD` (0.50). Estos porcentajes se pueden sobreescribir por petición desde n8n (`CFG.iva_pct`, `CFG.gg_pct`, `CFG.beneficio_pct`).
@@ -129,7 +129,7 @@ curl -sS -X POST "$PRESUPUESTO_URL/v1/catalogo/importar" \
   -F "files=@/ruta/presupuesto_2025.xlsx" | python3 -m json.tool
 ```
 
-Revisa en la respuesta `estadisticas.encabezados` (columnas detectadas), `importadas` y `avisos`. Si tus Excel tienen una estructura muy distinta, revisa las cabeceras soportadas en [`presupuesto-api/README.md`](presupuesto-api/README.md#catálogo-importar-presupuestos-históricos).
+Revisa en la respuesta `estadisticas.encabezados` (columnas detectadas), `importadas` y `avisos`. El parser reconoce tanto el formato **Presto/CYPE de la empresa** (`Código | nat | Ud. | Resumen | CanPres | PrPres | ImpPres | TotPres`) como Excel genéricos con cabecera Descripción + Precio; revisa las cabeceras soportadas en [`presupuesto-api/README.md`](presupuesto-api/README.md#catálogo-importar-presupuestos-históricos).
 
 ```bash
 ```bash
@@ -272,8 +272,8 @@ Igual para `presupuesto-api` / `presupuesto-secrets` / credencial `Presupuesto A
 
 ## Limitaciones conocidas y siguientes pasos
 
-- **Plantilla Excel de la empresa**: ahora se genera un diseño corporativo propio (3 hojas, fórmulas). Para usar la plantilla .xlsx real de la empresa, adapta `presupuesto-api/app/excel_builder.py` (el resto del contrato no cambia).
-- **Lista de precios real**: el catálogo se construye con los Excel históricos que importes; empieza por los más homogéneos y revisa la detección de cabeceras.
+- **Plantilla Excel de la empresa**: ya se usa la plantilla real `PlantillaPresupuestoEGS.xlsx` (hoja `TOTAL CDS` con logo, capítulos, partidas, subtotales y total con fórmulas) y se añaden las hojas `Pendiente de revisar` y `Datos extraídos`. La plantilla está en `presupuesto-api/app/plantillas/` (también se puede sobrescribir en `/data/plantilla/`). El total de la hoja de la empresa es sin IVA (`(+IVA)`, como el original); el resumen de Telegram muestra el IVA y el total con IVA.
+- **Lista de precios real**: el catálogo ya se puede importar desde los Excel históricos de la empresa (formato Presto/CYPE). El matching es heurístico por palabras clave; las partidas sin coincidencia suficiente quedan en «Pendiente de revisar» para que las revises.
 - **Matching**: heurística de texto (sin embeddings). Se puede mejorar con `pgvector` (ya disponible en PostgreSQL) cuando el catálogo sea grande.
 - **Identificación de roles**: `SPEAKER_00/01` son anónimos; la IA infiere empresario/cliente por contenido y marca dudoso si no está claro. Un enrollment de voz del empresario (embedding) sería el siguiente paso para identificarlo automáticamente.
 - **Rendimiento CPU**: audios de 1 h tardan bastante; si se queda corto, baja `MODEL_NAME` o, más adelante, añade un worker GPU opcional.

@@ -32,6 +32,30 @@ UNIT_BONUS = 0.05
 UNIT_PENALTY = 0.05
 MIN_SHARED_TOKENS = 1
 
+# Refuerzo cuando la palabra principal (el núcleo) de la partida coincide con
+# la del catálogo y el catálogo está casi contenido en la consulta. Es habitual
+# que el catálogo real use nombres cortos ("ALICATADOS", "PINTURA", "SOLERÍA")
+# y la IA genere descripciones más largas ("Alicatado de paredes con azulejo
+# 30x60 cm"); sin este refuerzo esas partidas quedarían siempre pendientes.
+HEAD_BOOST_BASE = 0.55
+HEAD_BOOST_COVERAGE = 0.35
+HEAD_MIN_COVERAGE = 0.60
+
+# Sinónimos de oficio para el núcleo y los tokens (se aplican tras el stemming).
+SYNONYMS = {
+    "solado": "soleria",
+    "pavimento": "soleria",
+    "instalacion": "inst",
+}
+
+# Verbos/nombres genéricos que no identifican por sí solos una partida.
+GENERIC_HEAD_WORDS = {
+    "colocacion", "colocar", "instalacion", "instalar", "suministro", "suministrar",
+    "aplicacion", "aplicar", "cambio", "cambiar", "sustitucion", "sustituir",
+    "renovacion", "renovar", "reforma", "reformar", "reparacion", "reparar",
+    "ejecucion", "ejecutar", "trabajo", "trabajos", "obra", "obras",
+}
+
 
 def _stem(word: str) -> str:
     """Plural simple español: paredes->pared, azulejos->azulejo, puertas->puerta."""
@@ -50,17 +74,34 @@ def tokenize(text: Any) -> set[str]:
     for raw in n.split():
         if raw in STOPWORDS or len(raw) <= 1:
             continue
-        out.add(_stem(raw))
+        st = _stem(raw)
+        out.add(SYNONYMS.get(st, st))
     return out
 
 
+def _head_token(text: Any) -> str | None:
+    """Primer token significativo (núcleo) de una descripción, saltando verbos genéricos."""
+    n = norm_text(text)
+    if not n:
+        return None
+    for raw in n.split():
+        if raw in STOPWORDS or len(raw) <= 1:
+            continue
+        st = _stem(raw)
+        if st in GENERIC_HEAD_WORDS:
+            continue
+        return SYNONYMS.get(st, st)
+    return None
+
+
 def preparar_catalogo(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Añade campos internos de búsqueda (_norm, _tokens) a las filas del catálogo."""
+    """Añade campos internos de búsqueda (_norm, _tokens, _head) a las filas del catálogo."""
     prepared: list[dict[str, Any]] = []
     for item in items:
         copy = dict(item)
         copy["_norm"] = norm_text(copy.get("descripcion"))
         copy["_tokens"] = tokenize(copy.get("descripcion"))
+        copy["_head"] = _head_token(copy.get("descripcion"))
         copy["unidad"] = norm_unit(copy.get("unidad")) if copy.get("unidad") else copy.get("unidad")
         prepared.append(copy)
     return prepared
@@ -97,6 +138,17 @@ def similitud(descripcion: Any, unidad: Any, item: dict[str, Any]) -> float:
         + W_SEQUENCE * seq
         + W_SUBSTRING * substring
     )
+
+    # Refuerzo por coincidencia del núcleo (p. ej. "Alicatado de paredes con
+    # azulejo..." contra el catálogo "ALICATADOS"), solo si el catálogo está
+    # suficientemente contenido en la consulta para evitar falsos positivos.
+    if coverage >= HEAD_MIN_COVERAGE:
+        q_head = _head_token(descripcion)
+        c_head = item.get("_head")
+        if c_head is None:
+            c_head = _head_token(item.get("descripcion"))
+        if q_head and c_head and q_head == c_head:
+            score = max(score, HEAD_BOOST_BASE + HEAD_BOOST_COVERAGE * coverage)
 
     q_unit = norm_unit(unidad) if unidad else None
     c_unit = norm_unit(item.get("unidad")) if item.get("unidad") else None

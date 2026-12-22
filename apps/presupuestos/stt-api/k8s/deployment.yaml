@@ -121,7 +121,9 @@ spec:
               memory: 1Gi
             limits:
               cpu: "7"              # deja 5 hilos para k3s, n8n y el resto de servicios
-              memory: 6Gi
+              # 10Gi: en audios largos ASR + alineación + diarización coexisten en RAM;
+              # con 6Gi pyannote provocaba OOMKilled al final de la diarización.
+              memory: 10Gi
           securityContext:
             runAsUser: 10000
             runAsGroup: 10000
