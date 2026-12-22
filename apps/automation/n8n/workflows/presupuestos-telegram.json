@@ -469,7 +469,43 @@
               "type": "number"
             },
             {
-              "id": "b011e570-c3c1-537a-9192-2ba72bc5f788",
+              "id": "2e82b5e2-1057-5ab5-b9f2-53694f503c35",
+              "name": "cfg_presupuesto_url",
+              "value": "={{ $('Datos del trabajo').first().json.cfg_presupuesto_url }}",
+              "type": "string"
+            },
+            {
+              "id": "9bd68e9a-b947-5295-872f-bae8c22145b0",
+              "name": "cfg_openrouter_url",
+              "value": "={{ $('Datos del trabajo').first().json.cfg_openrouter_url }}",
+              "type": "string"
+            },
+            {
+              "id": "94589357-a4a2-556b-aab5-9b29220bded6",
+              "name": "cfg_modelo",
+              "value": "={{ $('Datos del trabajo').first().json.cfg_modelo }}",
+              "type": "string"
+            },
+            {
+              "id": "7f146375-b10c-5881-aaf6-cb4e29135974",
+              "name": "cfg_iva_pct",
+              "value": "={{ $('Datos del trabajo').first().json.cfg_iva_pct }}",
+              "type": "number"
+            },
+            {
+              "id": "e0e53a32-19a4-5fe0-9489-df46833b269f",
+              "name": "cfg_gg_pct",
+              "value": "={{ $('Datos del trabajo').first().json.cfg_gg_pct }}",
+              "type": "number"
+            },
+            {
+              "id": "0d311f4c-e117-543c-b96f-ab04d65b9f35",
+              "name": "cfg_beneficio_pct",
+              "value": "={{ $('Datos del trabajo').first().json.cfg_beneficio_pct }}",
+              "type": "number"
+            },
+            {
+              "id": "2c59f8a6-9fc5-5f40-a9d3-e8bccab9ca58",
               "name": "intento",
               "value": "0",
               "type": "number"
@@ -537,7 +573,43 @@
               "type": "number"
             },
             {
-              "id": "b011e570-c3c1-537a-9192-2ba72bc5f788",
+              "id": "2e82b5e2-1057-5ab5-b9f2-53694f503c35",
+              "name": "cfg_presupuesto_url",
+              "value": "={{ $('Contexto STT').first().json.cfg_presupuesto_url }}",
+              "type": "string"
+            },
+            {
+              "id": "9bd68e9a-b947-5295-872f-bae8c22145b0",
+              "name": "cfg_openrouter_url",
+              "value": "={{ $('Contexto STT').first().json.cfg_openrouter_url }}",
+              "type": "string"
+            },
+            {
+              "id": "94589357-a4a2-556b-aab5-9b29220bded6",
+              "name": "cfg_modelo",
+              "value": "={{ $('Contexto STT').first().json.cfg_modelo }}",
+              "type": "string"
+            },
+            {
+              "id": "7f146375-b10c-5881-aaf6-cb4e29135974",
+              "name": "cfg_iva_pct",
+              "value": "={{ $('Contexto STT').first().json.cfg_iva_pct }}",
+              "type": "number"
+            },
+            {
+              "id": "e0e53a32-19a4-5fe0-9489-df46833b269f",
+              "name": "cfg_gg_pct",
+              "value": "={{ $('Contexto STT').first().json.cfg_gg_pct }}",
+              "type": "number"
+            },
+            {
+              "id": "0d311f4c-e117-543c-b96f-ab04d65b9f35",
+              "name": "cfg_beneficio_pct",
+              "value": "={{ $('Contexto STT').first().json.cfg_beneficio_pct }}",
+              "type": "number"
+            },
+            {
+              "id": "2c59f8a6-9fc5-5f40-a9d3-e8bccab9ca58",
               "name": "intento",
               "value": "={{ $('Contexto STT').first().json.intento }}",
               "type": "number"
@@ -729,7 +801,43 @@
               "type": "number"
             },
             {
-              "id": "b011e570-c3c1-537a-9192-2ba72bc5f788",
+              "id": "2e82b5e2-1057-5ab5-b9f2-53694f503c35",
+              "name": "cfg_presupuesto_url",
+              "value": "={{ $json.cfg_presupuesto_url }}",
+              "type": "string"
+            },
+            {
+              "id": "9bd68e9a-b947-5295-872f-bae8c22145b0",
+              "name": "cfg_openrouter_url",
+              "value": "={{ $json.cfg_openrouter_url }}",
+              "type": "string"
+            },
+            {
+              "id": "94589357-a4a2-556b-aab5-9b29220bded6",
+              "name": "cfg_modelo",
+              "value": "={{ $json.cfg_modelo }}",
+              "type": "string"
+            },
+            {
+              "id": "7f146375-b10c-5881-aaf6-cb4e29135974",
+              "name": "cfg_iva_pct",
+              "value": "={{ $json.cfg_iva_pct }}",
+              "type": "number"
+            },
+            {
+              "id": "e0e53a32-19a4-5fe0-9489-df46833b269f",
+              "name": "cfg_gg_pct",
+              "value": "={{ $json.cfg_gg_pct }}",
+              "type": "number"
+            },
+            {
+              "id": "0d311f4c-e117-543c-b96f-ab04d65b9f35",
+              "name": "cfg_beneficio_pct",
+              "value": "={{ $json.cfg_beneficio_pct }}",
+              "type": "number"
+            },
+            {
+              "id": "2c59f8a6-9fc5-5f40-a9d3-e8bccab9ca58",
               "name": "intento",
               "value": "={{ Number($json.intento || 0) + 1 }}",
               "type": "number"
